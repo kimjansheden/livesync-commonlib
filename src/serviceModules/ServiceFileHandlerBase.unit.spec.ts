@@ -404,6 +404,74 @@ describe("offline preparation before early reception", () => {
         expect(h.storageAccess.readStubContent).not.toHaveBeenCalled();
     });
 
+    /**
+     * A file of at least `LARGE_FILE_BYTES` which storage and the database both hold as "2-remote". Its record
+     * was written while storing storage into the database, so it lacks the mark of a reflection.
+     */
+    function createLargeCurrentFile() {
+        const h = createHandler("local", "remote", false, TARGET_IS_NEW, true);
+        const stat = { ...h.storageStub.stat, size: LARGE_FILE_BYTES };
+        const stub = { ...h.storageStub, stat };
+        h.storageAccess.getStub.mockResolvedValue(stub);
+        h.storageAccess.getFileStub.mockResolvedValue(stub);
+        h.storageAccess.stat.mockResolvedValue(stat);
+        h.storageAccess.statHidden.mockResolvedValue(stat);
+        h.remoteMeta.size = LARGE_FILE_BYTES;
+        h.records.set("note.md", { revision: "2-remote", observedStorageMtime: stat.mtime });
+        const fetch = vi.fn();
+        Object.assign(h.databaseFileAccess, { fetchEntry: fetch });
+        return { ...h, stat, fetch };
+    }
+
+    it.each([false, true])(
+        "accepts a large file recorded as the only current revision without reading it (scan=%s)",
+        async (scan) => {
+            const h = createLargeCurrentFile();
+            expect(await h.handler.prepareOfflinePath("note.md" as FilePathWithPrefix, false, scan)).toBe(true);
+            expect(h.fetch).not.toHaveBeenCalled();
+            expect(h.storageAccess.readStubContent).not.toHaveBeenCalled();
+            expect(h.provenance.set).not.toHaveBeenCalled();
+        }
+    );
+
+    it.each(["another current revision", "a conflict", "a changed modification time", "a changed size"])(
+        "keeps a large file pending with %s",
+        async (kind) => {
+            const h = createLargeCurrentFile();
+            if (kind === "another current revision")
+                h.databaseFileAccess.fetchEntryMeta.mockImplementation(async (_file: unknown, revision?: string) => ({
+                    ...h.remoteMeta,
+                    _rev: revision ?? "3-newer",
+                }));
+            if (kind === "a conflict") h.databaseFileAccess.getConflictedRevs.mockResolvedValue(["2-other"]);
+            if (kind === "a changed modification time")
+                h.storageAccess.statHidden.mockResolvedValue({ ...h.stat, mtime: h.stat.mtime + 1000 });
+            if (kind === "a changed size")
+                h.storageAccess.statHidden.mockResolvedValue({ ...h.stat, size: LARGE_FILE_BYTES + 1 });
+            expect(await h.handler.prepareOfflinePath("note.md" as FilePathWithPrefix, false)).toBe(false);
+            expect(h.fetch).not.toHaveBeenCalled();
+            expect(h.storageAccess.readStubContent).not.toHaveBeenCalled();
+        }
+    );
+
+    it("settles a received large file which storage already holds, without reading or writing it", async () => {
+        const h = createLargeCurrentFile();
+        h.remoteMeta._id = "note.md" as MetaEntry["_id"];
+        const { session, receipts } = createEarlySession(h);
+        try {
+            expect(await session.begin()).toBe(true);
+            await session.capture([h.remoteMeta]);
+            const registered = vi.mocked(h.deps.replication.processSynchroniseResult.addHandler).mock.calls[0][0];
+            expect(await registered(h.remoteMeta)).toBe(true);
+            expect(receipts.has("offline-startup-path-v1:note.md")).toBe(false);
+            expect(h.fetch).not.toHaveBeenCalled();
+            expect(h.storageAccess.readStubContent).not.toHaveBeenCalled();
+            expect(h.storageAccess.writeFileAuto).not.toHaveBeenCalled();
+        } finally {
+            session.stop();
+        }
+    });
+
     it.each(["pendingPublication", "incompleteWriteRevision"] as const)(
         "fails closed for %s in the early delete path",
         async (kind) => {

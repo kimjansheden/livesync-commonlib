@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.19-security.34
+
+### Fixed
+
+- A received file of at least 50 MiB which storage already holds no longer stays pending. When the record of the file names the only current revision, with the size and modification time the file system shows, the preparation before an early receive and before a deferred scan accepts it without reading it, and the reflection which follows writes nothing. A record written while storing storage into the database was refused there, so the document was tried again before every synchronisation without end. A large file whose record names another revision, which has a conflict, or whose size or modification time has changed still stays pending.
+
 ## 0.1.19-security.33
 
 ### Changed

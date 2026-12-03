@@ -543,15 +543,20 @@ export abstract class ServiceFileHandlerBase
      *
      * The storage event caused by our own write can arrive after the touch barrier. Recognising it from the recorded
      * revision, modification time and size avoids reading the whole file again, which for a large attachment on a
-     * mobile device costs as much memory as the transfer itself.
+     * mobile device costs as much memory as the transfer itself. `freshStat` takes the current stat from the file
+     * system itself instead of the stat the host keeps for the file.
      */
     private async isStorageUnchangedSinceReflected(
         file: UXFileInfoStub | UXInternalFileInfoStub,
-        expectedRevision?: string
+        expectedRevision?: string,
+        freshStat = false
     ): Promise<boolean> {
         // Recognising our own write by revision, size and modification time saves reading a large file twice.
         // Smaller files keep the ordinary content comparison, which also survives a coarse filesystem clock.
-        const match = await this.matchStorageToRecord(file, RECOGNISE_REFLECTED_STORAGE_BYTES, { expectedRevision });
+        const match = await this.matchStorageToRecord(file, RECOGNISE_REFLECTED_STORAGE_BYTES, {
+            expectedRevision,
+            freshStat,
+        });
         if (!match) return false;
         const current = await this.db.fetchEntryMeta(file as UXFileInfoStub, undefined, true);
         if (!current || current._deleted || current.deleted || current._rev !== match.record.revision) return false;
@@ -749,8 +754,12 @@ export abstract class ServiceFileHandlerBase
             });
             if (unchanged) return true;
             // A background scan has the same memory bound as an early receive.
-            // Leave an unverified large path pending rather than materialising both bodies.
-            if (actual.size >= LARGE_FILE_BYTES) return false;
+            // Leave an unverified large path pending rather than materialising both bodies. A large file recorded
+            // as the only current revision is not pending: nothing received can replace it, and the reflection
+            // which follows recognises it by the same record and writes nothing. Leaving it pending would retry
+            // it before every synchronisation without end.
+            if (actual.size >= LARGE_FILE_BYTES)
+                return await this.isStorageUnchangedSinceReflected(file, record.revision, true);
             const baseMeta = await this.db.fetchEntryMeta(file, record.revision, true);
             if (!baseMeta || baseMeta.size >= LARGE_FILE_BYTES) return false;
             const base = await this.fetchEntryForComparison(file, record.revision);
