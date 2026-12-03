@@ -12,7 +12,9 @@ export type FileReflectionProvenanceRecord = {
      * files of at least one mebibyte, the storage event of this device's own write, and for files of at least
      * `LARGE_FILE_BYTES` (50 MiB), an incoming deletion or revision made on that revision, whose preservation check
      * then does not read the file. That check accepts only a record written by a reflection, and compares with a stat
-     * of the file system itself. Below those sizes the content is compared as before.
+     * of the file system itself. A file of that size whose recorded revision is the only current one needs no
+     * preservation check, since nothing received can replace it, so any record is accepted for it. Below those sizes
+     * the content is compared as before.
      */
     observedStorageMtime?: number;
     /**

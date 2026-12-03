@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.19-security.34
+
+### Fixed
+
+- A received file of at least 50 MiB which storage already holds no longer stays pending. When the record of the file names the only current revision, with the size and modification time the file system shows, the preparation before an early receive and before a deferred scan accepts it without reading it, and the reflection which follows writes nothing. A record written while storing storage into the database was refused there, so the document was tried again before every synchronisation without end. A large file whose record names another revision, which has a conflict, or whose size or modification time has changed still stays pending.
+- The package resolves the patched `minimatch` 11.0.10, with `@isaacs/nonrecursive-glob-match` 1.1.0, and the test toolchain resolves the patched `cross-spawn` 7.1.2, keeping the release audit free of GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4, GHSA-hqmv-qgp3-jx75 and GHSA-ghv9-86vm-4v8m.
+
 ## 0.1.19-security.33
 
 ### Changed
