@@ -925,6 +925,22 @@ describe("StorageEventManagerBase", () => {
             expect(dependencies.fileProcessing.onStorageFileEvent).toHaveBeenCalled();
             expect(enqueueSpy).not.toHaveBeenCalled();
         });
+        it("should skip Office lock files but queue similarly named ordinary files", async () => {
+            const enqueueSpy = vi.spyOn(manager, "enqueue");
+            const lockFile = createMockFile("folder/~$sample report.docx", "~$sample report.docx");
+            await manager.testAppendQueue([
+                { type: "CHANGED", file: adapter.converter.toFileInfo(lockFile), cachedData: "owner" },
+            ]);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(enqueueSpy).not.toHaveBeenCalled();
+
+            const ordinary = createMockFile("folder/~$notes.md", "~$notes.md");
+            await manager.testAppendQueue([
+                { type: "CHANGED", file: adapter.converter.toFileInfo(ordinary), cachedData: "notes" },
+            ]);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            expect(enqueueSpy).toHaveBeenCalled();
+        });
         it("should ignore if folder has applied", async () => {
             const folder = createMockFolder("folder", "folder");
             const cachedData = "cached content";

@@ -38,7 +38,7 @@ vi.mock("@lib/mods.ts", async (importOriginal) => {
 });
 
 import type { FilePath } from "@lib/common/types";
-import { isAccepted, path2id_base } from "./path";
+import { isAccepted, isOfficeLockFile, path2id_base, shouldBeIgnored } from "./path";
 
 describe("path2id_base path case", () => {
     it("maps case variants to one document ID in case-insensitive mode", async () => {
@@ -100,5 +100,69 @@ describe("isAccepted matcher cache", () => {
         expect(isAccepted("scratch.tmp", replacement)).toBe(false);
 
         expect(minimatchStats.constructions).toBe(2);
+    });
+});
+
+describe("isOfficeLockFile", () => {
+    it.each([
+        "~$sample report.docx",
+        "folder/sub/~$sample report.docx",
+        "folder\\sub\\~$sample.xlsx",
+        "~$SAMPLE.DOCX",
+        "~$ample.pptx",
+        "~$.docx",
+    ])("recognises %s", (path) => {
+        expect(isOfficeLockFile(path)).toBe(true);
+    });
+
+    it.each([
+        "doc",
+        "docx",
+        "docm",
+        "dot",
+        "dotx",
+        "dotm",
+        "xls",
+        "xlsx",
+        "xlsm",
+        "xlsb",
+        "xlt",
+        "xltx",
+        "xltm",
+        "ppt",
+        "pptx",
+        "pptm",
+        "pot",
+        "potx",
+        "potm",
+        "pps",
+        "ppsx",
+        "ppsm",
+        "vsd",
+        "vsdx",
+        "one",
+    ])("recognises the .%s extension", (extension) => {
+        expect(isOfficeLockFile(`folder/~$sample.${extension}`)).toBe(true);
+    });
+
+    it.each([
+        "~$notes.md",
+        "~$sample",
+        "~$sample.docx.md",
+        "sample~$report.docx",
+        "sample report.docx",
+        "~$folder/sample.docx",
+        "~sample.docx",
+        "$sample.docx",
+    ])("does not recognise %s", (path) => {
+        expect(isOfficeLockFile(path)).toBe(false);
+    });
+});
+
+describe("shouldBeIgnored Office lock files", () => {
+    it("ignores Office lock files and keeps ordinary files", () => {
+        expect(shouldBeIgnored("folder/~$sample report.docx")).toBe(true);
+        expect(shouldBeIgnored("folder/~$notes.md")).toBe(false);
+        expect(shouldBeIgnored("folder/sample report.docx")).toBe(false);
     });
 });

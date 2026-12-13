@@ -233,6 +233,28 @@ describe("EntryManagerImpls", () => {
             const host = createHost(services.mockSettingService);
             expect(isTargetFile(host, "ix:device/CONFIG/app.json.md")).toBe(true);
         });
+
+        it("should never target Office lock files, whatever the settings", () => {
+            for (const syncInternalFiles of [false, true]) {
+                const services = createMockServices({
+                    syncInternalFiles,
+                    syncOnlyRegEx: "" as any,
+                    syncIgnoreRegEx: "" as any,
+                });
+                const host = createHost(services.mockSettingService);
+                expect(isTargetFile(host, "folder/~$sample report.docx")).toBe(false);
+                expect(isTargetFile(host, "~$SAMPLE.XLSX")).toBe(false);
+                expect(isTargetFile(host, "i:folder/~$sample.pptx")).toBe(false);
+                expect(isTargetFile(host, "ix:device/~$sample.docx")).toBe(false);
+            }
+        });
+
+        it("should still target files which only resemble Office lock files", () => {
+            const host = createHost(mockSettingService);
+            expect(isTargetFile(host, "folder/~$notes.md")).toBe(true);
+            expect(isTargetFile(host, "folder/sample~$report.docx")).toBe(true);
+            expect(isTargetFile(host, "folder/sample report.docx")).toBe(true);
+        });
     });
 
     describe("prepareChunk", () => {
