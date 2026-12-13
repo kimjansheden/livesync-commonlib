@@ -1135,6 +1135,34 @@ describe("EntryManagerImpls", () => {
             );
         });
 
+        it("reports a missing chunk at the level its caller asks", async () => {
+            const bytes = randomBytes(300_000);
+            const { meta } = await storeBinary("quiet-binary", bytes);
+            await db.remove(await db.get((meta as NewEntry).children[0]));
+            chunkManager.clearCaches();
+            const localOnly = createMockServices({ remoteType: REMOTE_MINIO });
+            const host = createHost(localOnly.mockSettingService, mockPathService);
+            const logger = vi.fn();
+            setGlobalLogFunction(logger);
+            const levels = () => logger.mock.calls.map(([, level]) => level as number | undefined);
+
+            try {
+                await expect(
+                    getDBEntryBinaryContentFromMeta(host, { chunkManager }, meta as any, false, LOG_LEVEL_VERBOSE)
+                ).resolves.toBe(false);
+                expect(levels().length).toBeGreaterThan(0);
+                expect(levels().filter((level) => level === undefined || level > LOG_LEVEL_VERBOSE)).toEqual([]);
+
+                logger.mockClear();
+                await expect(getDBEntryBinaryContentFromMeta(host, { chunkManager }, meta as any, false)).resolves.toBe(
+                    false
+                );
+                expect(levels()).toContain(LOG_LEVEL_NOTICE);
+            } finally {
+                setGlobalLogFunction(defaultLogger);
+            }
+        });
+
         it("yields the content as parts which together rebuild the file", async () => {
             const bytes = randomBytes(2_000_000);
             const { host, meta } = await storeBinary("streamed-binary", bytes);

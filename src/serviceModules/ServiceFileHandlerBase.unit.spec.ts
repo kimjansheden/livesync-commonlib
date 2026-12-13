@@ -19,7 +19,8 @@ import type { BinaryPublication } from "@lib/interfaces/StorageAccess";
 import type { FileReflectionProvenanceRecord } from "@lib/interfaces/FileReflectionProvenance";
 import { UnknownFileWriteStateError } from "./FilePublicationCoordinator";
 import { EVENT_PLUGIN_UNLOADED } from "@lib/events/coreEvents";
-import { LOG_LEVEL_NOTICE } from "octagonal-wheels/common/logger";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE, type LOG_LEVEL } from "octagonal-wheels/common/logger";
+import { defaultLogger, Logger, setGlobalLogFunction } from "@lib/common/logger";
 import { useEarlyReplication } from "@lib/serviceFeatures/earlyReplication";
 
 class TestFileHandler extends ServiceFileHandlerBase {}
@@ -2635,6 +2636,84 @@ describe("ServiceFileHandlerBase conflicted storage operations", () => {
     });
 });
 
+describe("ServiceFileHandlerBase content which cannot be read", () => {
+    /**
+     * A handler whose database cannot read the content of an entry. Like the database, the read reports its
+     * failure at the level the caller asks, a notice by default. `removed` names the chunks which a removal record
+     * took from the remote.
+     */
+    function createUnreadable(isText: boolean, removed: readonly string[]) {
+        const h = createHandler("", "", false);
+        const meta = {
+            ...createMeta(isText ? "note.md" : "image.bin", ""),
+            ...(isText ? {} : { type: "newnote", datatype: "newnote" }),
+            size: 4,
+            children: ["h:replaced-1", "h:replaced-2"],
+        } as unknown as MetaEntry;
+        h.databaseFileAccess.fetchEntryMeta.mockResolvedValue(meta);
+        h.storageAccess.getStub.mockResolvedValue(null);
+        const failedRead =
+            (failureLogLevelAt: number) =>
+            async (...args: unknown[]) => {
+                Logger(
+                    "Something went wrong on reading the entry from database:",
+                    args[failureLogLevelAt] as LOG_LEVEL
+                );
+                return false as const;
+            };
+        h.databaseFileAccess.fetchEntryFromMeta.mockImplementation(failedRead(3));
+        Object.assign(h.databaseFileAccess, { fetchBinaryContentFromMeta: vi.fn(failedRead(2)) });
+        const isContentRemovedFromRemote = vi.fn((ids: readonly string[]) => ids.some((id) => removed.includes(id)));
+        Object.assign(h.deps.replication, {
+            replicatorService: { peekActiveReplicator: () => ({ isContentRemovedFromRemote }) },
+        });
+        return { ...h, meta };
+    }
+
+    /** Reflect the entry, and return the levels of everything logged meanwhile. */
+    async function reflect(h: ReturnType<typeof createUnreadable>) {
+        const logger = vi.fn();
+        setGlobalLogFunction(logger);
+        try {
+            await expect(h.handler.dbToStorage(h.meta, null)).resolves.toBe(false);
+        } finally {
+            setGlobalLogFunction(defaultLogger);
+        }
+        const addLog = h.deps.API.addLog as ReturnType<typeof vi.fn>;
+        return [...logger.mock.calls, ...addLog.mock.calls].map(([, level]) => (level ?? LOG_LEVEL_NOTICE) as number);
+    }
+
+    it.each([
+        ["binary", false],
+        ["text", true],
+    ])("logs %s content which a removal record took from the remote without a notice", async (_kind, isText) => {
+        const h = createUnreadable(isText, ["h:replaced-2"]);
+
+        const levels = await reflect(h);
+
+        expect(levels.length).toBeGreaterThan(0);
+        expect(levels.filter((level) => level > LOG_LEVEL_VERBOSE)).toEqual([]);
+        expect(h.storageAccess.writeFileAuto).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["binary", false],
+        ["text", true],
+    ])("still gives a notice for missing %s content which no removal record accounts for", async (_kind, isText) => {
+        const h = createUnreadable(isText, ["h:other"]);
+
+        expect(await reflect(h)).toContain(LOG_LEVEL_NOTICE);
+        expect(h.storageAccess.writeFileAuto).not.toHaveBeenCalled();
+    });
+
+    it("still gives a notice when the replicator cannot tell what was removed", async () => {
+        const h = createUnreadable(false, ["h:replaced-1"]);
+        Object.assign(h.deps.replication, { replicatorService: { peekActiveReplicator: () => undefined } });
+
+        expect(await reflect(h)).toContain(LOG_LEVEL_NOTICE);
+    });
+});
+
 describe("ServiceFileHandlerBase large binary reflection", () => {
     function createBinaryMeta(size: number) {
         return { ...createMeta("image.bin", ""), type: "newnote", datatype: "newnote", size } as unknown as MetaEntry;
@@ -2651,7 +2730,7 @@ describe("ServiceFileHandlerBase large binary reflection", () => {
 
         await expect(handler.dbToStorage(meta, null)).resolves.toBe(true);
 
-        expect(fetchBinaryContentFromMeta).toHaveBeenCalledWith(meta);
+        expect(fetchBinaryContentFromMeta).toHaveBeenCalledWith(meta, true, LOG_LEVEL_NOTICE);
         expect(databaseFileAccess.fetchEntryFromMeta).not.toHaveBeenCalled();
         expect(storageAccess.writeFileAuto).toHaveBeenCalledWith("image.bin", data, { ctime: 1, mtime: 2 });
     });
@@ -2683,7 +2762,7 @@ describe("ServiceFileHandlerBase large binary reflection", () => {
 
         await expect(handler.dbToStorage(meta, null)).resolves.toBe(true);
 
-        expect(databaseFileAccess.fetchEntryFromMeta).toHaveBeenCalledWith(meta);
+        expect(databaseFileAccess.fetchEntryFromMeta).toHaveBeenCalledWith(meta, true, false, LOG_LEVEL_NOTICE);
         expect(storageAccess.writeFileAuto).toHaveBeenCalled();
     });
 

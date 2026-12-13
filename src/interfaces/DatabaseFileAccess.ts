@@ -1,4 +1,5 @@
 import type { FilePathWithPrefix, LoadedEntry, MetaEntry, UXFileInfo, UXFileInfoStub } from "@lib/common/types";
+import type { LOG_LEVEL } from "octagonal-wheels/common/logger";
 
 /**
  * Binary entry content assembled into one buffer.
@@ -117,12 +118,26 @@ export interface DatabaseFileAccess {
         waitForReady?: boolean,
         skipCheck?: boolean
     ) => Promise<UXFileInfo | false>;
-    fetchEntryFromMeta: (meta: MetaEntry, waitForReady?: boolean, skipCheck?: boolean) => Promise<LoadedEntry | false>;
+    /**
+     * Load an entry with its content. `failureLogLevel` is the level at which a failed load is reported, a notice
+     * unless the caller asks otherwise.
+     */
+    fetchEntryFromMeta: (
+        meta: MetaEntry,
+        waitForReady?: boolean,
+        skipCheck?: boolean,
+        failureLogLevel?: LOG_LEVEL
+    ) => Promise<LoadedEntry | false>;
     /**
      * Assemble a binary entry's content while holding only one decoded copy and a small batch of chunks.
+     * `failureLogLevel` is as for {@link fetchEntryFromMeta}.
      * Optional for compatibility hosts; callers fall back to {@link fetchEntryFromMeta}.
      */
-    fetchBinaryContentFromMeta?: (meta: MetaEntry, waitForReady?: boolean) => Promise<BinaryEntryContent | false>;
+    fetchBinaryContentFromMeta?: (
+        meta: MetaEntry,
+        waitForReady?: boolean,
+        failureLogLevel?: LOG_LEVEL
+    ) => Promise<BinaryEntryContent | false>;
     /**
      * Yield a binary entry's content as successive parts, holding only one part at a time.
      *

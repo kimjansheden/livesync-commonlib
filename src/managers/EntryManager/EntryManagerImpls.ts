@@ -811,12 +811,15 @@ export async function canStreamDBEntryBinaryContent(
  *
  * This keeps one decoded buffer of the recorded size instead of every chunk as text plus a decoded copy
  * for each check.
+ *
+ * `failureLogLevel` is the level at which a failed read is reported, as for {@link getDBEntryFromMeta}.
  */
 export async function getDBEntryBinaryContentFromMeta(
     host: NecessaryServicesInterfaces<"path" | "setting", never>,
     managers: NecessaryManagers<"chunkManager">,
     meta: MetaEntry,
-    waitForReady = true
+    waitForReady = true,
+    failureLogLevel: LOG_LEVEL = LOG_LEVEL_NOTICE
 ): Promise<BinaryEntryContent | false> {
     const filename = host.services.path.id2path(meta._id, meta);
     if (!isTargetFile(host, filename)) {
@@ -839,9 +842,9 @@ export async function getDBEntryBinaryContentFromMeta(
         }
         Logger(
             `Something went wrong on reading ${dispFilename}(${meta._id.substring(0, 8)}) from database:`,
-            LOG_LEVEL_NOTICE
+            failureLogLevel
         );
-        Logger(ex);
+        Logger(ex, failureLogLevel < LOG_LEVEL_NOTICE ? LOG_LEVEL_VERBOSE : undefined);
         return false;
     }
     if (offset !== content.byteLength) {

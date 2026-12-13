@@ -191,9 +191,11 @@ export abstract class ServiceFileHandlerBase
     private vault: VaultService;
     private fileReflectionProvenance?: FileReflectionProvenance;
     private api: APIService;
+    private replication: ReplicationService;
     constructor(services: ServiceFileHandlerDependencies) {
         super(services);
         this.api = services.API;
+        this.replication = services.replication;
         this.events = services.events;
         this.databaseFileAccess = services.databaseFileAccess;
         this.storageAccess = services.storageAccess;
@@ -2280,12 +2282,22 @@ export abstract class ServiceFileHandlerBase
         path: FilePathWithPrefix,
         processSizeMismatchedFiles: boolean
     ): Promise<string | ArrayBuffer | false> {
+        // Content which a removal took from the remote cannot be read and is not missing by fault: a later revision
+        // replaced this one in the remote and is to follow. Failing to read it is no notice. Other missing content is.
+        const removed = this.isContentRemovedFromRemote(docEntry);
+        const failureLogLevel = removed ? LOG_LEVEL_VERBOSE : LOG_LEVEL_NOTICE;
+        const notRead = () => {
+            this._log(
+                removed
+                    ? `File ${path} (${docEntry._rev}) is not reflected; the remote no longer holds its content`
+                    : `File ${path} is not exist on the database`,
+                LOG_LEVEL_VERBOSE
+            );
+            return false as const;
+        };
         if (!isTextDocument(docEntry) && this.db.fetchBinaryContentFromMeta) {
-            const binary = await this.db.fetchBinaryContentFromMeta(docEntry);
-            if (binary === false) {
-                this._log(`File ${path} is not exist on the database`, LOG_LEVEL_VERBOSE);
-                return false;
-            }
+            const binary = await this.db.fetchBinaryContentFromMeta(docEntry, true, failureLogLevel);
+            if (binary === false) return notRead();
             if (binary.status === "ok") {
                 return binary.data;
             }
@@ -2298,11 +2310,8 @@ export abstract class ServiceFileHandlerBase
                 return false;
             }
         }
-        const docRead = await this.db.fetchEntryFromMeta(docEntry);
-        if (!docRead) {
-            this._log(`File ${path} is not exist on the database`, LOG_LEVEL_VERBOSE);
-            return false;
-        }
+        const docRead = await this.db.fetchEntryFromMeta(docEntry, true, false, failureLogLevel);
+        if (!docRead) return notRead();
         // If we want to process size mismatched files -- in case of having files created by some integrations, enable the toggle.
         if (!processSizeMismatchedFiles) {
             // Check the file is not corrupted
@@ -2316,6 +2325,12 @@ export abstract class ServiceFileHandlerBase
             }
         }
         return readContent(docRead);
+    }
+
+    /** Whether a removal which the active replicator learnt of took a chunk of this entry from the remote. */
+    private isContentRemovedFromRemote(entry: MetaEntry): boolean {
+        const replicator = this.replication.replicatorService?.peekActiveReplicator();
+        return replicator?.isContentRemovedFromRemote(entry.children ?? []) ?? false;
     }
 
     /**

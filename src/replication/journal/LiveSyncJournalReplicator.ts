@@ -345,6 +345,11 @@ export class LiveSyncJournalReplicator extends LiveSyncAbstractReplicator {
         return this._client?.hasDeferredRemoteContent() ?? true;
     }
 
+    override isContentRemovedFromRemote(chunkIDs: readonly string[]): boolean {
+        // Without a client no removal record has been read. Do not create one here.
+        return this._client?.isContentRemovedFromRemote(chunkIDs) ?? false;
+    }
+
     override takeDeferredReceiveContinuation(): boolean {
         return this._client?.takeDeferredReceiveContinuation() ?? false;
     }
