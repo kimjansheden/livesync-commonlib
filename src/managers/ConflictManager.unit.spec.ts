@@ -683,6 +683,29 @@ describe("ConflictManager", () => {
             });
         });
 
+        it("keeps a line which matches only the end of a longer addition on the other side", async () => {
+            const path = "shared-suffix.md" as FilePathWithPrefix;
+            await createSharedBaseConflict(
+                db,
+                path,
+                "Intro\nOld\nTail\n",
+                "Intro\nHeading\nShared\nOld\nTail\n",
+                "Intro\nShared\nTail\n"
+            );
+
+            const result = await conflictManager.mergeSensibly(path, "1-base", "2-left", "2-right");
+
+            expect(result).not.toBe(false);
+            if (result !== false) {
+                expect(
+                    result
+                        .filter((e) => e[0] !== -1)
+                        .map((e) => e[1])
+                        .join("")
+                ).toBe("Intro\nHeading\nShared\nShared\nTail\n");
+            }
+        });
+
         it("keeps a block which one side repeats next to its copy in the base", async () => {
             const path = "repeated-block.md" as FilePathWithPrefix;
             await createSharedBaseConflict(

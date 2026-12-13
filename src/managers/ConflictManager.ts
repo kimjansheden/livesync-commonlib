@@ -91,13 +91,19 @@ type MergeSide = "left" | "right";
  * it, and the other side inserted at least one of those neighbouring lines. Both sides then added the same block,
  * but the line diffs aligned it differently, for example when one side matched the block's blank lines to existing
  * blank lines. Lines which both sides left unchanged never count as the other side's copy, so a block repeated on
- * purpose next to an existing copy is kept.
+ * purpose next to an existing copy is kept. The other side's insertion must also end within the neighbouring lines,
+ * so a run which only matches the start or the end of a longer, different addition is kept.
  */
 function withoutRepeatedAdditions(merged: Diff[], insertedBy: Map<Diff, MergeSide>): Diff[] {
     const lines = merged.filter(([operation]) => operation != DIFF_DELETE);
     const dropped = new Set<Diff>();
-    const isOtherSideCopy = (start: number, run: Diff[], side: MergeSide): boolean => {
+    const isInsertedByOtherSide = (index: number, side: MergeSide): boolean => {
+        const lineInsertedBy = index >= 0 && index < lines.length ? insertedBy.get(lines[index]) : undefined;
+        return lineInsertedBy !== undefined && lineInsertedBy != side;
+    };
+    const isOtherSideCopy = (start: number, run: Diff[], side: MergeSide, beyond: number): boolean => {
         if (start < 0 || start + run.length > lines.length) return false;
+        if (isInsertedByOtherSide(beyond, side)) return false;
         let insertedByOtherSide = false;
         for (const [offset, runLine] of run.entries()) {
             const line = lines[start + offset];
@@ -114,7 +120,10 @@ function withoutRepeatedAdditions(merged: Diff[], insertedBy: Map<Diff, MergeSid
         if (side !== undefined) {
             while (end < lines.length && insertedBy.get(lines[end]) == side) end++;
             const run = lines.slice(start, end);
-            if (isOtherSideCopy(start - run.length, run, side) || isOtherSideCopy(end, run, side)) {
+            if (
+                isOtherSideCopy(start - run.length, run, side, start - run.length - 1) ||
+                isOtherSideCopy(end, run, side, end + run.length)
+            ) {
                 run.forEach((line) => dropped.add(line));
             }
         }
