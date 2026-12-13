@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.1.19-security.35
+
+### Fixed
+
+- A sensible merge keeps one copy of a block which both merged sides add. When one side had replaced existing lines with the block and the other inserted it as new lines, the line diffs aligned the two copies differently and both were kept, so merging two branches which carry the same addition one after the other stacked a second copy beside the first. Only a run of lines identical to a neighbouring run inserted by the other side is dropped; different lines and a block repeated next to a copy in the common revision are kept.
+- During an early receive, a revision which recreates a file is written when the database winner for its path is a deletion and storage holds no file. Such a path has nothing local to protect, but it was prepared as an existing file, so the reflection was refused for every later revision until another deletion arrived. A file deleted locally while its database entry is live is still preserved.
+- Microsoft Office owner files, whose names start with `~$` and end with an Office extension, are never synchronised: they are not stored from storage, not reflected from the database and not touched by the start-up scan, whatever the settings. Existing database entries for such files are left as they are.
+- A revision whose content an Object Storage removal record took from the remote is no longer reported with a notice when it cannot be read. The journal client remembers, in memory and bounded to the latest 10,000, the chunks named by the removal records it acts on, and a reflection whose missing chunks are among them logs at verbose level and writes nothing. Content missing for any other reason still gives the notice.
+
 ## 0.1.19-security.34
 
 ### Fixed
