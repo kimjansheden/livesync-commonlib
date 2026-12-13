@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.19-security.36
+
+### Changed
+
+- The start-up scan with path protection completes a file and database pair without the per-file check when storage provably holds the listed winner as this device reflected it: a live winner without conflicts, equal non-zero size, even modification times, a provenance record from a reflection of that revision with no pending publication, an unchanged file-system modification time, and no pending start-up receipt for the path. Neither body is read. Every other pair takes the full check as before. A large vault spent minutes on the check at every start, and receiving journals slowed while it ran. A file below one mebibyte rewritten while the app was closed with the same size and exactly the same modification time is not detected by this scan.
+
 ## 0.1.19-security.35
 
 ### Fixed
