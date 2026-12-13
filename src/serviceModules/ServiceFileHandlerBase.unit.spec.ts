@@ -170,7 +170,10 @@ function createHandler(
     };
 }
 
-function createEarlySession(h: ReturnType<typeof createHandler>) {
+function createEarlySession(
+    h: ReturnType<typeof createHandler>,
+    readRows: () => unknown[] = () => [{ doc: h.remoteMeta }]
+) {
     Object.assign(h.deps.vault, {
         isTargetFile: async () => true,
         isValidPath: () => true,
@@ -188,7 +191,7 @@ function createEarlySession(h: ReturnType<typeof createHandler>) {
                 },
                 database: {
                     isDatabaseReady: () => true,
-                    localDatabase: { allDocsRaw: async () => ({ rows: [{ doc: h.remoteMeta }] }) },
+                    localDatabase: { allDocsRaw: async () => ({ rows: readRows() }) },
                 },
                 keyValueDB: {
                     simpleStore: {
@@ -283,6 +286,83 @@ describe("early preparation of an already absent deletion", () => {
             expect(h.storageAccess.statHidden).not.toHaveBeenCalled();
         }
     );
+
+    /**
+     * An early reception of a live revision for a path without a file or provenance record. Before insertion the
+     * database winner is `winner`; after `insert()` the incoming live revision is the winner.
+     */
+    function createReceptionOverAbsentFile(winner: "deleted" | "_deleted" | "live") {
+        const h = createHandler("", "recreated", false, TARGET_IS_NEW, true);
+        h.remoteMeta._id = "note.md" as MetaEntry["_id"];
+        h.remoteMeta._rev = "3-recreated";
+        h.storageAccess.getStub.mockResolvedValue(null);
+        h.storageAccess.getFileStub.mockResolvedValue(null);
+        h.storageAccess.statHidden.mockResolvedValue(null);
+        h.removedFromStorage.add("note.md");
+        const previous = {
+            ...createMeta("note.md", "base", "2-base"),
+            _id: "note.md",
+            ...(winner === "live" ? {} : { [winner]: true }),
+        } as MetaEntry;
+        let inserted = false;
+        h.databaseFileAccess.fetchEntryMeta.mockImplementation(async () => (inserted ? h.remoteMeta : previous));
+        const readRows = () => {
+            if (inserted) return [{ id: "note.md", key: "note.md", doc: h.remoteMeta }];
+            if (winner === "_deleted")
+                return [{ id: "note.md", key: "note.md", value: { rev: previous._rev, deleted: true }, doc: null }];
+            return [{ id: "note.md", key: "note.md", doc: previous }];
+        };
+        const reflected = vi.spyOn(h.handler, "dbToStorage").mockResolvedValue(true);
+        const { session, receipts } = createEarlySession(h, readRows);
+        const registered = vi.mocked(h.deps.replication.processSynchroniseResult.addHandler).mock.calls[0][0];
+        return {
+            ...h,
+            session,
+            receipts,
+            reflected,
+            registered,
+            insert: () => {
+                inserted = true;
+            },
+        };
+    }
+
+    it.each(["deleted", "_deleted"] as const)(
+        "writes a revision which recreates an absent file whose database entry has %s",
+        async (kind) => {
+            const h = createReceptionOverAbsentFile(kind);
+            try {
+                expect(await h.session.begin()).toBe(true);
+                await h.session.capture([h.remoteMeta]);
+                h.insert();
+                expect(await h.registered(h.remoteMeta)).toBe(true);
+                expect(h.reflected).toHaveBeenCalledOnce();
+                expect(h.receipts.has("offline-startup-path-v1:note.md")).toBe(false);
+                expect(h.databaseFileAccess.storeAsConflictedRevisionWithResult).not.toHaveBeenCalled();
+            } finally {
+                h.session.stop();
+            }
+        }
+    );
+
+    it("keeps refusing a revision for a file deleted locally while its database entry is live", async () => {
+        const h = createReceptionOverAbsentFile("live");
+        const storeDeletion = vi.fn(async () => "3-deleted");
+        Object.assign(h.databaseFileAccess, { storeDeletionWithBaseRevision: storeDeletion });
+        try {
+            expect(await h.session.begin()).toBe(true);
+            await h.session.capture([h.remoteMeta]);
+            expect(h.receipts.get("offline-startup-path-v1:note.md")).toMatchObject({ prepared: false, absent: false });
+            h.insert();
+            expect(await h.registered(h.remoteMeta)).toBe(false);
+            expect(h.reflected).not.toHaveBeenCalled();
+            expect(h.receipts.has("offline-startup-path-v1:note.md")).toBe(true);
+            expect(storeDeletion).not.toHaveBeenCalled();
+            expect(h.databaseFileAccess.storeAsConflictedRevisionWithResult).not.toHaveBeenCalled();
+        } finally {
+            h.session.stop();
+        }
+    });
 });
 
 function createRenameHandler(caseInsensitive: boolean, oldEntry: MetaEntry | false = createMeta("old.md", "body")) {
