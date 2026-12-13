@@ -29,6 +29,11 @@ export interface IFileHandler {
         allowUnrecordedContent?: boolean,
         mayContinue?: () => boolean
     ): Promise<boolean>;
+    /**
+     * Whether storage provably still holds the listed winner `entry` as this device reflected it, without reading
+     * either side. Optional for compatibility hosts; a host without it has every path checked in full.
+     */
+    isReflectedWinnerUnchanged?(file: UXFileInfoStub, entry: MetaEntry): Promise<boolean>;
 
     /**
      * Store the current storage content as a child of an exact live database revision.

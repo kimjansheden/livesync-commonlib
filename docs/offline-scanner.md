@@ -148,6 +148,17 @@ A file whose chunks have not arrived yet cannot be written, and the synchronisat
 
 Each invocation reports to its own caller. `FullScanOptions.outcome`, and the third argument of `scanVault()`, take an object which receives the number of failed pairs and how many of them each queue took. It is cleared when the invocation starts and filled only once the whole invocation has returned; a scan which the settings do not permit, or an error at any point, including after the aggregate result, leaves it empty, also when the object was used for an earlier scan. `prepareDatabaseForUse()` uses it to tell a preparation whose scan returned with failed pairs from one whose scan could not run or failed, and a concurrent scan cannot change it.
 
+## Pairs which already agree during start-up path protection
+
+While the Object Storage start-up path protection is active, each pair is normally read again under its file-event lock, prepared for offline work, and reflected with `dbToStorage`. A pair skips that work and is `completed`, with its observed storage mtime recorded in the last-seen map, only when all of the following hold:
+
+- storage and a live database winner without conflicts, as listed with its conflicts, are both present at the same exact path;
+- no path receipt was stored when the session first listed them, the path is not pending in this session, and it is not marked for offline preparation;
+- the storage size equals the entry's size, which is not zero, and `compareFileFreshness` finds them even; and
+- the provenance record names the listed winner revision, was written by a reflection from the database, has no pending or incomplete publication, and its observed mtime equals both the listed mtime and a fresh file-system mtime.
+
+Every other pair, and every pair when the stored receipts cannot be listed, takes the full path. `dbToStorage` accepts the same record as proof only for files of at least one mebibyte and compares the content of smaller files. A smaller file which was rewritten offline with the same size and exactly the same modification time is therefore not detected by this scan.
+
 ## Result-state verification
 
 Focused two-pass coverage starts with a `DB_APPLY` reflection whose file handler returns `false`, persists the resulting scanner state, and then runs `NEWER_WINS`. It verifies that:
@@ -165,5 +176,7 @@ Large-pair coverage holds the first large pair until a smaller pair has started 
 Identity coverage verifies early quarantine when no consistent target exists, continued processing when consistent Metadata represents the same logical path, expired-deletion retention, special-namespace routing, actual-ID-first inspection, stale and ambiguous repair rejection, target-first ordering, exact-target retry, source preservation after failure, and last-seen clearing.
 
 Stored-event coverage verifies that current storage content replaces saved observations, a recreated path suppresses a stale deletion, distinct-ID rename halves are admitted independently from current path state, and a same-ID rename never performs a separate deletion. It also verifies that a storage-inspection failure does not become evidence for a destructive operation and that an individual replay failure does not prevent the full scan from running.
+
+Start-up fast-path coverage verifies that an agreeing pair is completed without its full path and records its storage mtime. It also verifies that storage-only and database-only pairs, a pending or stored receipt, an unavailable receipt listing, and each failed condition of the provenance check, including a changed size or mtime, a conflict, a deletion, and a large file without a recorded reflection, take the full path.
 
 Maintain that interaction boundary when changing file-handler results, last-seen persistence, Fast Setup reflection, or offline deletion detection.
