@@ -84,6 +84,45 @@ function compareConflictCandidates(left: ConflictCandidate, right: ConflictCandi
     return 0;
 }
 
+type MergeSide = "left" | "right";
+
+/**
+ * Drops a run of lines which only one side inserted when the merged text already holds the same lines right next to
+ * it, and the other side inserted at least one of those neighbouring lines. Both sides then added the same block,
+ * but the line diffs aligned it differently, for example when one side matched the block's blank lines to existing
+ * blank lines. Lines which both sides left unchanged never count as the other side's copy, so a block repeated on
+ * purpose next to an existing copy is kept.
+ */
+function withoutRepeatedAdditions(merged: Diff[], insertedBy: Map<Diff, MergeSide>): Diff[] {
+    const lines = merged.filter(([operation]) => operation != DIFF_DELETE);
+    const dropped = new Set<Diff>();
+    const isOtherSideCopy = (start: number, run: Diff[], side: MergeSide): boolean => {
+        if (start < 0 || start + run.length > lines.length) return false;
+        let insertedByOtherSide = false;
+        for (const [offset, runLine] of run.entries()) {
+            const line = lines[start + offset];
+            const lineInsertedBy = insertedBy.get(line);
+            if (dropped.has(line) || line[1] != runLine[1] || lineInsertedBy == side) return false;
+            if (lineInsertedBy !== undefined) insertedByOtherSide = true;
+        }
+        return insertedByOtherSide;
+    };
+    let start = 0;
+    while (start < lines.length) {
+        const side = insertedBy.get(lines[start]);
+        let end = start + 1;
+        if (side !== undefined) {
+            while (end < lines.length && insertedBy.get(lines[end]) == side) end++;
+            const run = lines.slice(start, end);
+            if (isOtherSideCopy(start - run.length, run, side) || isOtherSideCopy(end, run, side)) {
+                run.forEach((line) => dropped.add(line));
+            }
+        }
+        start = end;
+    }
+    return dropped.size == 0 ? merged : merged.filter((entry) => !dropped.has(entry));
+}
+
 export type AutoMergeResult = Promise<AutoMergeOutcomeOK | AutoMergeCanBeDoneByDeletingRev | UserActionRequired>;
 
 export interface ConflictManagerOptions {
@@ -195,6 +234,7 @@ export class ConflictManager {
         let rightIdx = 0;
         let leftIdx = 0;
         const merged = [] as Diff[];
+        const insertedBy = new Map<Diff, MergeSide>();
         autoMerge = true;
         LOOP_MERGE: do {
             if (leftIdx >= diffLeft.length && rightIdx >= diffRight.length) {
@@ -244,6 +284,7 @@ export class ConflictManager {
                     autoMerge = false;
                     break LOOP_MERGE;
                 }
+                insertedBy.set(leftItem, "left").set(rightItem, "right");
                 if (leftLeaf.mtime <= rightLeaf.mtime) {
                     merged.push(leftItem, rightItem);
                 } else {
@@ -254,11 +295,13 @@ export class ConflictManager {
             // A one-sided insertion does not consume the other side's current line.
             if (leftItem[0] == DIFF_INSERT) {
                 rightIdx--;
+                insertedBy.set(leftItem, "left");
                 merged.push(leftItem);
                 continue;
             }
             if (rightItem[0] == DIFF_INSERT) {
                 leftIdx--;
+                insertedBy.set(rightItem, "right");
                 merged.push(rightItem);
                 continue;
             }
@@ -305,7 +348,7 @@ export class ConflictManager {
         } while (leftIdx < diffLeft.length || rightIdx < diffRight.length);
         if (autoMerge) {
             Logger(`Sensibly merge available`, LOG_LEVEL_VERBOSE);
-            return merged;
+            return withoutRepeatedAdditions(merged, insertedBy);
         } else {
             return false;
         }
