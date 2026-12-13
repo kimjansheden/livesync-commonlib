@@ -1415,6 +1415,12 @@ export async function synchroniseAllFilesBetweenDBandStorage(
             if (early) {
                 const path = pair.doc ? getPathFromEntry(host, pair.doc) : pair.file?.path;
                 if (!path) return FilePairProcessResults.FAILED;
+                // A pair which provably agrees needs neither preparation nor reflection; its scan would only read
+                // both sides to find them equal.
+                if (pair.file && pair.doc && (await early.isSettled(pair.file, pair.doc))) {
+                    updateFileMTimeInMap(host, convertCase(settings, path), pair.file.stat.mtime);
+                    return FilePairProcessResults.COMPLETED;
+                }
                 const result = await early.scan(path);
                 if (result === FilePairProcessResults.FAILED) {
                     if (pair.doc) retries.reflections.push(pair.doc);

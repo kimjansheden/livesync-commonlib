@@ -815,6 +815,39 @@ export abstract class ServiceFileHandlerBase
         return true;
     }
 
+    /**
+     * Whether storage provably still holds `entry`, as reflected from the database by this device, without reading
+     * either side.
+     *
+     * `entry` must be the winner as listed with its conflicts. Storage must be a file at exactly the entry's path, with
+     * the entry's non-zero size and an even freshness, and the file system itself must show the modification time
+     * which this device observed when it reflected exactly that revision. A path marked for offline preparation, a
+     * pending or incomplete publication, or a record which cannot be read never counts as unchanged.
+     */
+    async isReflectedWinnerUnchanged(file: UXFileInfoStub, entry: MetaEntry): Promise<boolean> {
+        if (this.hostUnloaded || !this.fileReflectionProvenance || !entry._rev) return false;
+        const path = this.getPath(entry);
+        if (file.path !== path || this.offlinePreparationPaths.has(path)) return false;
+        if (entry.deleted || entry._deleted || (entry._conflicts?.length ?? 0) > 0) return false;
+        if (entry.size <= 0 || file.stat.size !== entry.size) return false;
+        if (this.path.compareFileFreshness(file, entry) !== EVEN) return false;
+        let record: FileReflectionProvenanceRecord | undefined;
+        try {
+            record = await this.writeCoordinator.get(path);
+        } catch {
+            return false;
+        }
+        if (!record || record.pendingPublication || !record.reflectedFromDatabase) return false;
+        if (record.revision !== entry._rev || record.observedStorageMtime !== file.stat.mtime) return false;
+        const actual = await this.storage.statHidden(path);
+        return (
+            !this.hostUnloaded &&
+            actual?.type === "file" &&
+            actual.size === entry.size &&
+            actual.mtime === record.observedStorageMtime
+        );
+    }
+
     async storeFileToDBWithBaseRevision(
         info: UXFileInfoStub | UXFileInfo | FilePathWithPrefix,
         baseRevision: string,

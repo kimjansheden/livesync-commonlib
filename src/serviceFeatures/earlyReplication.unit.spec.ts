@@ -540,3 +540,134 @@ describe("Offline Scanner service composition", () => {
         }
     });
 });
+
+describe("full-scan fast path for pairs which already agree", () => {
+    const stub = (path = "note.md") => ({
+        name: path,
+        path,
+        stat: { ctime: 1, mtime: 2, size: 4, type: "file" as const },
+    });
+    async function scanPairs({
+        files = [stub()],
+        docs = [note()],
+        unchanged = true,
+        listableReceipts = true,
+        before,
+    }: {
+        files?: ReturnType<typeof stub>[];
+        docs?: MetaEntry[];
+        unchanged?: boolean;
+        listableReceipts?: boolean;
+        before?: (h: ReturnType<typeof setup>) => Promise<void>;
+    } = {}) {
+        const h = setup();
+        if (listableReceipts) Object.assign(h.store, { keys: vi.fn(async () => [...h.entries.keys()]) });
+        const isReflectedWinnerUnchanged = vi.fn(async () => unchanged);
+        Object.assign(h.host.serviceModules.fileHandler, { isReflectedWinnerUnchanged });
+        const host = h.host as unknown as Parameters<typeof useOfflineScanner>[0];
+        useOfflineScanner(host);
+        expect(await host.services.vault.prepareForEarlyReplication?.()).toBe(true);
+        const scan = vi.spyOn(getEarlyReplication(host)!, "scan");
+        h.receive();
+        h.host.serviceModules.storageAccess.getFiles.mockResolvedValue(files as never);
+        h.host.services.database.localDatabase.findAllNormalDocs = vi.fn(async function* () {
+            yield* docs;
+        }) as never;
+        await before?.(h);
+        const outcome = {};
+        const result = await host.services.vault.scanVault(false, false, outcome);
+        return { h, scan, isReflectedWinnerUnchanged, result, outcome };
+    }
+
+    it("completes an unchanged pair without its full scan and records the observed modification time", async () => {
+        const { h, scan, isReflectedWinnerUnchanged, result, outcome } = await scanPairs();
+        expect(result).toBe(true);
+        expect(outcome).toMatchObject({ failedPairs: 0 });
+        expect(isReflectedWinnerUnchanged).toHaveBeenCalledOnce();
+        expect(scan).not.toHaveBeenCalled();
+        expect(h.prepareOfflinePath).not.toHaveBeenCalled();
+        expect(h.host.serviceModules.fileHandler.dbToStorage).not.toHaveBeenCalled();
+        expect(h.host.services.keyValueDB.kvDB.set).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ "note.md": 2 })
+        );
+        expect(h.entries.get(FULL_SCAN_RECEIPT_KEY)).toEqual({ version: 1, complete: true });
+    });
+
+    it.each([
+        ["a storage-only pair", { docs: [] }],
+        ["a database-only pair", { files: [] }],
+    ])("scans %s in full", async (_kind, options) => {
+        const { scan, isReflectedWinnerUnchanged } = await scanPairs(options);
+        expect(isReflectedWinnerUnchanged).not.toHaveBeenCalled();
+        expect(scan).toHaveBeenCalledWith("note.md");
+    });
+
+    it("scans a pair in full when storage or the database no longer provably agree", async () => {
+        const { h, scan } = await scanPairs({ unchanged: false });
+        expect(scan).toHaveBeenCalledWith("note.md");
+        expect(h.prepareOfflinePath).toHaveBeenCalledOnce();
+        expect(h.host.serviceModules.fileHandler.dbToStorage).toHaveBeenCalledOnce();
+    });
+
+    it("scans a pair in full while a receipt from an earlier runtime is pending", async () => {
+        const { scan, isReflectedWinnerUnchanged } = await scanPairs({
+            before: async (h) => {
+                h.entries.set(EARLY_PATH_RECEIPT_PREFIX + "note.md", {
+                    version: 1,
+                    path: "note.md",
+                    prepared: true,
+                    absent: false,
+                });
+            },
+        });
+        expect(isReflectedWinnerUnchanged).not.toHaveBeenCalled();
+        expect(scan).toHaveBeenCalledWith("note.md");
+    });
+
+    it("scans a pair in full when it was captured for an incoming revision", async () => {
+        const { scan, isReflectedWinnerUnchanged } = await scanPairs({
+            before: async (h) => {
+                await h.host.services.replication.prepareIncomingDocuments?.([note()]);
+            },
+        });
+        expect(isReflectedWinnerUnchanged).not.toHaveBeenCalled();
+        expect(scan).toHaveBeenCalledWith("note.md");
+    });
+
+    it("scans every pair in full when stored receipts cannot be listed", async () => {
+        const { scan, isReflectedWinnerUnchanged } = await scanPairs({ listableReceipts: false });
+        expect(isReflectedWinnerUnchanged).not.toHaveBeenCalled();
+        expect(scan).toHaveBeenCalledWith("note.md");
+    });
+
+    it("reports the time to scan a few thousand synthetic unchanged pairs with and without the fast path", async () => {
+        const count = 3000;
+        const paths = Array.from({ length: count }, (_, i) => `synthetic-${i}.md`);
+        // In-memory doubles measure only the scanner's own work; the calls which reach the database or the file handler
+        // stand for device storage. Both are reported, never asserted.
+        const measure = async (unchanged: boolean) => {
+            const started = performance.now();
+            const { h, scan, result, isReflectedWinnerUnchanged } = await scanPairs({
+                files: paths.map(stub),
+                docs: paths.map((path) => note(path)),
+                unchanged,
+            });
+            const elapsed = performance.now() - started;
+            expect(result).toBe(true);
+            expect(scan).toHaveBeenCalledTimes(unchanged ? 0 : count);
+            const fileHandler = h.host.serviceModules.fileHandler;
+            const calls =
+                h.host.services.database.localDatabase.allDocsRaw.mock.calls.length +
+                fileHandler.prepareOfflinePath.mock.calls.length +
+                fileHandler.dbToStorage.mock.calls.length +
+                isReflectedWinnerUnchanged.mock.calls.length;
+            return `${elapsed.toFixed(0)} ms and ${calls} storage-bound calls`;
+        };
+        const full = await measure(false);
+        const fast = await measure(true);
+        process.stdout.write(
+            `Synthetic early scan of ${count} unchanged pairs: ${full} in full, ${fast} with the fast path\n`
+        );
+    });
+});

@@ -7,6 +7,7 @@ import {
     type AnyEntry,
     type FilePathWithPrefix,
     type MetaEntry,
+    type UXFileInfoStub,
 } from "@lib/common/types";
 import type { NecessaryServices } from "@lib/interfaces/ServiceModule";
 import type { LogFunction } from "@lib/services/lib/logUtils";
@@ -62,6 +63,8 @@ export class EarlyReplication {
     private active = false;
     private stopped = false;
     private readonly pendingPaths = new Set<string>();
+    /** IDs with a stored path receipt, listed once per session; undefined when they could not be listed. */
+    private storedReceiptIds?: Promise<Set<string> | undefined>;
     constructor(
         private readonly host: Host,
         private readonly log: LogFunction,
@@ -85,6 +88,7 @@ export class EarlyReplication {
         if (!this.canRun() || this.host.services.setting.currentSettings().remoteType !== REMOTE_MINIO) return false;
         if (!this.host.services.database.isDatabaseReady()) return false;
         this.host.serviceModules.fileHandler.requireOfflinePreparation();
+        this.storedReceiptIds = undefined;
         await this.host.services.keyValueDB.simpleStore.set(FULL_SCAN_RECEIPT_KEY, { version: 1, complete: false });
         if (!this.canRun()) return false;
         this.active = true;
@@ -219,6 +223,35 @@ export class EarlyReplication {
             }
             return applied;
         });
+    }
+
+    private async listStoredReceiptIds(): Promise<Set<string> | undefined> {
+        const store = this.host.services.keyValueDB.simpleStore;
+        if (typeof store.keys !== "function") return undefined;
+        try {
+            const keys = await store.keys(EARLY_PATH_RECEIPT_PREFIX, `${EARLY_PATH_RECEIPT_PREFIX}\u{10ffff}`);
+            return new Set(
+                keys
+                    .filter((key) => key.startsWith(EARLY_PATH_RECEIPT_PREFIX))
+                    .map((key) => key.substring(EARLY_PATH_RECEIPT_PREFIX.length))
+            );
+        } catch {
+            return undefined;
+        }
+    }
+
+    /**
+     * Whether a listed pair already agrees, so that `scan` has nothing to prepare or reflect for it.
+     *
+     * Receipts which existed when the session began are listed once; a path captured since then is pending in memory.
+     * Any doubt, including a receipt listing which failed, leaves the pair to `scan`.
+     */
+    async isSettled(file: UXFileInfoStub, doc: MetaEntry): Promise<boolean> {
+        const fileHandler = this.host.serviceModules.fileHandler;
+        if (!this.canRun() || !fileHandler.isReflectedWinnerUnchanged || this.pendingPaths.has(doc._id)) return false;
+        const receipts = await (this.storedReceiptIds ??= this.listStoredReceiptIds());
+        if (!receipts || receipts.has(doc._id) || this.pendingPaths.has(doc._id)) return false;
+        return this.canRun() && (await fileHandler.isReflectedWinnerUnchanged(file, doc));
     }
 
     /** Full scans re-read each path after enumeration, under the same lock as early reflection and local edits. */

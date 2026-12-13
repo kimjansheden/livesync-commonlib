@@ -21,7 +21,7 @@ import { UnknownFileWriteStateError } from "./FilePublicationCoordinator";
 import { EVENT_PLUGIN_UNLOADED } from "@lib/events/coreEvents";
 import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE, type LOG_LEVEL } from "octagonal-wheels/common/logger";
 import { defaultLogger, Logger, setGlobalLogFunction } from "@lib/common/logger";
-import { useEarlyReplication } from "@lib/serviceFeatures/earlyReplication";
+import { EARLY_PATH_RECEIPT_PREFIX, useEarlyReplication } from "@lib/serviceFeatures/earlyReplication";
 
 class TestFileHandler extends ServiceFileHandlerBase {}
 
@@ -203,6 +203,7 @@ function createEarlySession(
                         delete: async (key: string) => {
                             receipts.delete(key);
                         },
+                        keys: async () => [...receipts.keys()],
                     },
                 },
             },
@@ -1960,6 +1961,145 @@ describe("ServiceFileHandlerBase restored storage events", () => {
         storeFileToDB.mockRejectedValueOnce(new Error("database unavailable"));
 
         await expect(processFileEvent(createRestoredEvent("CHANGED", saved))).rejects.toThrow("database unavailable");
+    });
+});
+
+describe("ServiceFileHandlerBase.isReflectedWinnerUnchanged", () => {
+    /** Storage and the database both hold "2-remote", which this device reflected and observed at mtime 3. */
+    function createReflectedPair(size = byteLength("body")) {
+        const h = createHandler("body", "body", false, EVEN, true);
+        h.remoteMeta._id = "note.md" as MetaEntry["_id"];
+        h.remoteMeta.size = size;
+        const stat = { ...h.storageStub.stat, size };
+        const file = { ...h.storageStub, stat } as UXFileInfoStub;
+        h.storageAccess.statHidden.mockResolvedValue({ ...stat });
+        h.records.set("note.md", {
+            revision: "2-remote",
+            observedStorageMtime: stat.mtime,
+            reflectedFromDatabase: true,
+        });
+        return { ...h, file, entry: { ...h.remoteMeta } as MetaEntry };
+    }
+
+    it("recognises storage reflected from the listed winner without reading either side", async () => {
+        const h = createReflectedPair();
+        expect(await h.handler.isReflectedWinnerUnchanged(h.file, h.entry)).toBe(true);
+        expect(h.storageAccess.readStubContent).not.toHaveBeenCalled();
+        expect(h.databaseFileAccess.fetchEntryMeta).not.toHaveBeenCalled();
+        expect(h.databaseFileAccess.fetchEntryFromMeta).not.toHaveBeenCalled();
+        expect(h.provenance.set).not.toHaveBeenCalled();
+    });
+
+    it("recognises a large file whose reflection was recorded", async () => {
+        const h = createReflectedPair(LARGE_FILE_BYTES);
+        expect(await h.handler.isReflectedWinnerUnchanged(h.file, h.entry)).toBe(true);
+    });
+
+    it.each([
+        "a size changed while the application was closed",
+        "a modification time changed while the application was closed",
+        "a file system stat which differs from the listing",
+        "a conflict",
+        "a logical deletion",
+        "a large file without a recorded reflection",
+        "a record written by a store of storage",
+        "a record of another revision",
+        "a pending publication",
+        "an incomplete write",
+        "a path marked for offline preparation",
+        "a differently spelled storage path",
+        "an uneven freshness",
+        "an empty file",
+        "no provenance store",
+    ])("leaves the pair to the full check with %s", async (kind) => {
+        const h = createReflectedPair(kind === "a large file without a recorded reflection" ? LARGE_FILE_BYTES : 4);
+        let { file, entry, handler } = h;
+        switch (kind) {
+            case "a size changed while the application was closed":
+                file = { ...file, stat: { ...file.stat, size: file.stat.size + 1 } };
+                h.storageAccess.statHidden.mockResolvedValue({ ...file.stat });
+                break;
+            case "a modification time changed while the application was closed":
+                file = { ...file, stat: { ...file.stat, mtime: file.stat.mtime + 1 } };
+                h.storageAccess.statHidden.mockResolvedValue({ ...file.stat });
+                break;
+            case "a file system stat which differs from the listing":
+                h.storageAccess.statHidden.mockResolvedValue({ ...file.stat, mtime: file.stat.mtime + 1 });
+                break;
+            case "a conflict":
+                entry = { ...entry, _conflicts: ["2-other"] } as MetaEntry;
+                break;
+            case "a logical deletion":
+                entry = { ...entry, deleted: true };
+                break;
+            case "a large file without a recorded reflection":
+                h.records.delete("note.md");
+                break;
+            case "a record written by a store of storage":
+                h.records.set("note.md", { revision: "2-remote", observedStorageMtime: file.stat.mtime });
+                break;
+            case "a record of another revision":
+                h.records.set("note.md", {
+                    revision: "1-base",
+                    observedStorageMtime: file.stat.mtime,
+                    reflectedFromDatabase: true,
+                });
+                break;
+            case "a pending publication":
+                h.records.set("note.md", {
+                    revision: "2-remote",
+                    observedStorageMtime: file.stat.mtime,
+                    reflectedFromDatabase: true,
+                    pendingPublication: { revision: "2-remote", token: "synthetic" },
+                });
+                break;
+            case "an incomplete write":
+                h.records.set("note.md", {
+                    revision: "2-remote",
+                    observedStorageMtime: file.stat.mtime,
+                    reflectedFromDatabase: true,
+                    incompleteWriteRevision: "3-incomplete",
+                });
+                break;
+            case "a path marked for offline preparation":
+                handler.requireOfflinePreparationForPath("note.md" as FilePathWithPrefix, true);
+                break;
+            case "a differently spelled storage path":
+                file = { ...file, name: "Note.md", path: "Note.md" as FilePath };
+                break;
+            case "an uneven freshness":
+                h.pathService.compareFileFreshness.mockReturnValue(TARGET_IS_NEW);
+                break;
+            case "an empty file":
+                entry = { ...entry, size: 0 };
+                file = { ...file, stat: { ...file.stat, size: 0 } };
+                h.storageAccess.statHidden.mockResolvedValue({ ...file.stat });
+                break;
+            case "no provenance store":
+                handler = new TestFileHandler({ ...h.deps, fileReflectionProvenance: undefined });
+                break;
+        }
+        expect(await handler.isReflectedWinnerUnchanged(file, entry)).toBe(false);
+    });
+
+    it("settles the pair in an early session only while no receipt is pending for it", async () => {
+        const h = createReflectedPair();
+        const { session } = createEarlySession(h);
+        expect(await session.begin()).toBe(true);
+        expect(await session.isSettled(h.file, h.entry)).toBe(true);
+        session.stop();
+
+        const pending = createReflectedPair();
+        const early = createEarlySession(pending);
+        early.receipts.set(EARLY_PATH_RECEIPT_PREFIX + "note.md", {
+            version: 1,
+            path: "note.md",
+            prepared: true,
+            absent: false,
+        });
+        expect(await early.session.begin()).toBe(true);
+        expect(await early.session.isSettled(pending.file, pending.entry)).toBe(false);
+        early.session.stop();
     });
 });
 
