@@ -233,6 +233,28 @@ describe("EntryManagerImpls", () => {
             const host = createHost(services.mockSettingService);
             expect(isTargetFile(host, "ix:device/CONFIG/app.json.md")).toBe(true);
         });
+
+        it("should never target Office lock files, whatever the settings", () => {
+            for (const syncInternalFiles of [false, true]) {
+                const services = createMockServices({
+                    syncInternalFiles,
+                    syncOnlyRegEx: "" as any,
+                    syncIgnoreRegEx: "" as any,
+                });
+                const host = createHost(services.mockSettingService);
+                expect(isTargetFile(host, "folder/~$sample report.docx")).toBe(false);
+                expect(isTargetFile(host, "~$SAMPLE.XLSX")).toBe(false);
+                expect(isTargetFile(host, "i:folder/~$sample.pptx")).toBe(false);
+                expect(isTargetFile(host, "ix:device/~$sample.docx")).toBe(false);
+            }
+        });
+
+        it("should still target files which only resemble Office lock files", () => {
+            const host = createHost(mockSettingService);
+            expect(isTargetFile(host, "folder/~$notes.md")).toBe(true);
+            expect(isTargetFile(host, "folder/sample~$report.docx")).toBe(true);
+            expect(isTargetFile(host, "folder/sample report.docx")).toBe(true);
+        });
     });
 
     describe("prepareChunk", () => {
@@ -1111,6 +1133,34 @@ describe("EntryManagerImpls", () => {
             await expect(getDBEntryBinaryContentFromMeta(host, { chunkManager }, meta as any, false)).resolves.toBe(
                 false
             );
+        });
+
+        it("reports a missing chunk at the level its caller asks", async () => {
+            const bytes = randomBytes(300_000);
+            const { meta } = await storeBinary("quiet-binary", bytes);
+            await db.remove(await db.get((meta as NewEntry).children[0]));
+            chunkManager.clearCaches();
+            const localOnly = createMockServices({ remoteType: REMOTE_MINIO });
+            const host = createHost(localOnly.mockSettingService, mockPathService);
+            const logger = vi.fn();
+            setGlobalLogFunction(logger);
+            const levels = () => logger.mock.calls.map(([, level]) => level as number | undefined);
+
+            try {
+                await expect(
+                    getDBEntryBinaryContentFromMeta(host, { chunkManager }, meta as any, false, LOG_LEVEL_VERBOSE)
+                ).resolves.toBe(false);
+                expect(levels().length).toBeGreaterThan(0);
+                expect(levels().filter((level) => level === undefined || level > LOG_LEVEL_VERBOSE)).toEqual([]);
+
+                logger.mockClear();
+                await expect(getDBEntryBinaryContentFromMeta(host, { chunkManager }, meta as any, false)).resolves.toBe(
+                    false
+                );
+                expect(levels()).toContain(LOG_LEVEL_NOTICE);
+            } finally {
+                setGlobalLogFunction(defaultLogger);
+            }
         });
 
         it("yields the content as parts which together rebuild the file", async () => {

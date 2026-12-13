@@ -20,7 +20,7 @@ import type { DatabaseService } from "@lib/services/base/DatabaseService";
 import type { PathService } from "@lib/services/base/PathService";
 import type { VaultService } from "@lib/services/base/VaultService";
 import { shouldBeIgnored, isPlainText, stripAllPrefixes } from "@lib/string_and_binary/path";
-import { LOG_LEVEL_VERBOSE } from "octagonal-wheels/common/logger";
+import { LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE, type LOG_LEVEL } from "octagonal-wheels/common/logger";
 import { serialized } from "octagonal-wheels/concurrency/lock_v2";
 import { ServiceModuleBase } from "@lib/serviceModules/ServiceModuleBase";
 import type { LiveSyncEventHub } from "@lib/hub/hub";
@@ -506,12 +506,13 @@ export class ServiceDatabaseFileAccessBase
     async fetchEntryFromMeta(
         meta: MetaEntry,
         waitForReady: boolean = true,
-        skipCheck = false
+        skipCheck = false,
+        failureLogLevel: LOG_LEVEL = LOG_LEVEL_NOTICE
     ): Promise<LoadedEntry | false> {
         if (skipCheck && !(await this.checkIsTargetFile(meta.path))) {
             return false;
         }
-        const doc = await this.database.localDatabase.getDBEntryFromMeta(meta, false, waitForReady);
+        const doc = await this.database.localDatabase.getDBEntryFromMeta(meta, false, waitForReady, failureLogLevel);
         if (doc === false) {
             return false;
         }
@@ -519,9 +520,10 @@ export class ServiceDatabaseFileAccessBase
     }
     async fetchBinaryContentFromMeta(
         meta: MetaEntry,
-        waitForReady: boolean = true
+        waitForReady: boolean = true,
+        failureLogLevel: LOG_LEVEL = LOG_LEVEL_NOTICE
     ): Promise<BinaryEntryContent | false> {
-        return await this.database.localDatabase.getDBEntryBinaryContentFromMeta(meta, waitForReady);
+        return await this.database.localDatabase.getDBEntryBinaryContentFromMeta(meta, waitForReady, failureLogLevel);
     }
     iterateBinaryContentFromMeta(meta: MetaEntry, waitForReady: boolean = true): AsyncGenerator<Uint8Array> {
         return this.database.localDatabase.iterateDBEntryBinaryContentFromMeta(meta, waitForReady);

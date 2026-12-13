@@ -110,6 +110,9 @@ const BULK_RECEIVE_MAX_FAILURES_IN_A_ROW = 2;
 /** How long a sending device remembers a document which it sent in reliance on chunks in the remote. */
 export const RELIANCE_MEMORY_MS = 60 * 60 * 1000;
 
+/** How many chunks which removal records named a client remembers, the latest ones. */
+export const REMEMBERED_REMOVED_CHUNKS = 10_000;
+
 /** The most chunks which a send reads from the local database at once, to send them along with a document. */
 export const LOCAL_CHUNK_READ_MAX_COUNT = 50;
 /**
@@ -578,6 +581,7 @@ export class JournalSyncCore {
             clearHandlers();
             this.syncParametersRefreshedForNextCycle = false;
             this._forgetBulkJournals();
+            this._removedChunks.clear();
             this.cachedRemoteListing = undefined;
             this.observedJournalEpoch = undefined;
             this.onDemandGeneration++;
@@ -2033,7 +2037,37 @@ export class JournalSyncCore {
         if (!applied) throw new JournalCheckpointResetError();
         // What this session still expected to fetch of them is no longer to come.
         for (const journal of journals) this._unreceivedBulkJournals?.delete(journal);
+        this._rememberRemovedChunks(chunkIDs);
         return updated;
+    }
+
+    /**
+     * The chunks which removal records that this client acted on named, the latest
+     * {@link REMEMBERED_REMOVED_CHUNKS} of them. Kept in memory only: a record is read once, before the documents
+     * which follow it in the same receive are applied, and the chunks matter while those documents are reflected.
+     */
+    private readonly _removedChunks = new Set<string>();
+
+    private _rememberRemovedChunks(chunkIDs: Iterable<string>): void {
+        for (const id of chunkIDs) {
+            // Inserted again, a chunk counts as one of the latest.
+            this._removedChunks.delete(id);
+            this._removedChunks.add(id);
+        }
+        for (const id of this._removedChunks) {
+            if (this._removedChunks.size <= REMEMBERED_REMOVED_CHUNKS) break;
+            this._removedChunks.delete(id);
+        }
+    }
+
+    /**
+     * Whether a removal record which this client acted on named any of these chunks.
+     *
+     * Such a chunk is no longer in the remote and no receive brings it, because no live revision in the remote used
+     * it. A revision which needs it, received afterwards from a journal of documents, was replaced by a later one.
+     */
+    isContentRemovedFromRemote(chunkIDs: readonly string[]): boolean {
+        return chunkIDs.some((id) => this._removedChunks.has(id));
     }
 
     /**

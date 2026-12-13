@@ -42,6 +42,15 @@ export function isFatalEarlyDatabaseError(error: unknown): boolean {
         )
     );
 }
+/** Whether an `allDocs` row by key describes a deletion, either a removed document or a logical deletion. */
+function isDeletionRow(row: unknown): boolean {
+    if (!row || typeof row !== "object") return false;
+    const { value, doc } = row as {
+        value?: { deleted?: boolean };
+        doc?: { deleted?: boolean; _deleted?: boolean } | null;
+    };
+    return Boolean(value?.deleted || doc?.deleted || doc?._deleted);
+}
 export class EarlyScanInterruptedError extends Error {
     constructor() {
         super("Full avstämning pausades av livscykeln");
@@ -119,6 +128,16 @@ export class EarlyReplication {
         }
     }
 
+    /**
+     * Whether storage holds nothing at the path, by both the cached stub and the filesystem. A path whose database
+     * winner is a deletion and whose storage is absent holds no local content, so an incoming revision is applied
+     * there as for a path which never existed.
+     */
+    private async isStorageAbsent(path: FilePathWithPrefix): Promise<boolean> {
+        const storage = this.host.serviceModules.storageAccess;
+        return (await storage.getStub(path)) === null && (await storage.statHidden(path)) === null;
+    }
+
     /** Runs before bulk insertion, so missing DB state cannot be confused with a new remote winner. */
     async capture(docs: MetaEntry[]): Promise<void> {
         if (!this.active) return;
@@ -140,7 +159,9 @@ export class EarlyReplication {
                 }
                 const result = await this.readMetadata(doc._id);
                 const row = result.rows[0];
-                const absent = Boolean(row && "error" in row && row.error === "not_found" && !this.wasSeen(path));
+                const absent =
+                    Boolean(row && "error" in row && row.error === "not_found" && !this.wasSeen(path)) ||
+                    (isDeletionRow(row) && (await this.isStorageAbsent(path)));
                 if (!this.canRun()) throw new Error("Tidig mottagning avbröts av livscykeln");
                 const ready = await this.canPrepare(path, absent);
                 if (!this.canRun()) throw new Error("Tidig mottagning avbröts av livscykeln");

@@ -112,8 +112,12 @@ export class EntryManager {
     ): Promise<false | LoadedEntry> {
         return await getDBEntryFromMeta(this.serviceHost, this, meta, dump, waitForReady, failureLogLevel);
     }
-    async getDBEntryBinaryContentFromMeta(meta: MetaEntry, waitForReady = true): Promise<false | BinaryEntryContent> {
-        return await getDBEntryBinaryContentFromMeta(this.serviceHost, this, meta, waitForReady);
+    async getDBEntryBinaryContentFromMeta(
+        meta: MetaEntry,
+        waitForReady = true,
+        failureLogLevel: LOG_LEVEL = LOG_LEVEL_NOTICE
+    ): Promise<false | BinaryEntryContent> {
+        return await getDBEntryBinaryContentFromMeta(this.serviceHost, this, meta, waitForReady, failureLogLevel);
     }
     iterateDBEntryBinaryContentFromMeta(meta: MetaEntry, waitForReady = true): AsyncGenerator<Uint8Array> {
         return iterateDBEntryBinaryContentFromMeta(this.serviceHost, this, meta, waitForReady);

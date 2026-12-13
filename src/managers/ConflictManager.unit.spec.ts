@@ -635,6 +635,99 @@ describe("ConflictManager", () => {
                 ).toBe("Top\nLeft addition\nMiddle\nBottom\nRight addition\n");
             }
         });
+
+        describe("a block which one side adds where the other side replaces lines", () => {
+            const base = "Intro\nOld heading\n\nOld paragraph\n\nTail\n";
+            const replaced = "Intro\nNew heading\n\nNew note\n\nTail\n";
+            async function mergedText(path: string, right: string): Promise<string | false> {
+                await createSharedBaseConflict(db, path, base, replaced, right);
+                const result = await conflictManager.mergeSensibly(
+                    path as FilePathWithPrefix,
+                    "1-base",
+                    "2-left",
+                    "2-right"
+                );
+                return result === false
+                    ? false
+                    : result
+                          .filter(([operation]) => operation !== -1)
+                          .map(([, text]) => text)
+                          .join("");
+            }
+
+            it("is kept once when both sides add the same block", async () => {
+                await expect(
+                    mergedText(
+                        "same-block.md",
+                        "Intro\nNew heading\n\nNew note\n\nOld heading\n\nOld paragraph\n\nTail\n"
+                    )
+                ).resolves.toBe(replaced);
+            });
+
+            it("keeps both blocks when they differ", async () => {
+                await expect(
+                    mergedText(
+                        "other-block.md",
+                        "Intro\nOther heading\n\nOther note\n\nOld heading\n\nOld paragraph\n\nTail\n"
+                    )
+                ).resolves.toBe("Intro\nOther heading\n\nOther note\n\nNew heading\n\nNew note\n\nTail\n");
+            });
+
+            it("keeps both blocks when they differ in one line", async () => {
+                await expect(
+                    mergedText(
+                        "near-block.md",
+                        "Intro\nNew heading\n\nNew note, edited\n\nOld heading\n\nOld paragraph\n\nTail\n"
+                    )
+                ).resolves.toBe("Intro\nNew heading\n\nNew note, edited\n\nNew heading\n\nNew note\n\nTail\n");
+            });
+        });
+
+        it("keeps a line which matches only the end of a longer addition on the other side", async () => {
+            const path = "shared-suffix.md" as FilePathWithPrefix;
+            await createSharedBaseConflict(
+                db,
+                path,
+                "Intro\nOld\nTail\n",
+                "Intro\nHeading\nShared\nOld\nTail\n",
+                "Intro\nShared\nTail\n"
+            );
+
+            const result = await conflictManager.mergeSensibly(path, "1-base", "2-left", "2-right");
+
+            expect(result).not.toBe(false);
+            if (result !== false) {
+                expect(
+                    result
+                        .filter((e) => e[0] !== -1)
+                        .map((e) => e[1])
+                        .join("")
+                ).toBe("Intro\nHeading\nShared\nShared\nTail\n");
+            }
+        });
+
+        it("keeps a block which one side repeats next to its copy in the base", async () => {
+            const path = "repeated-block.md" as FilePathWithPrefix;
+            await createSharedBaseConflict(
+                db,
+                path,
+                "Intro\nBlock line\n\nTail\n",
+                "Intro\nBlock line\n\nBlock line\n\nTail\n",
+                "Intro\nBlock line\n\nTail edited\n"
+            );
+
+            const result = await conflictManager.mergeSensibly(path, "1-base", "2-left", "2-right");
+
+            expect(result).not.toBe(false);
+            if (result !== false) {
+                expect(
+                    result
+                        .filter((e) => e[0] !== -1)
+                        .map((e) => e[1])
+                        .join("")
+                ).toBe("Intro\nBlock line\n\nBlock line\n\nTail edited\n");
+            }
+        });
     });
 
     describe("mergeObject", () => {
@@ -1123,6 +1216,42 @@ describe("ConflictManager", () => {
             if ("leftRev" in result) {
                 expect(new Set([result.leftRev, result.rightRev])).toEqual(new Set(["2-left", "2-right"]));
             }
+        });
+
+        it("keeps one copy of an addition which two stale branches both carry", async () => {
+            const path = "stale-branches-same-addition.md" as FilePathWithPrefix;
+            const original = "Intro\nOld heading\n\nOld paragraph\n\nTail\n";
+            const addition = "New heading\n\nNew note\n\n";
+            const withAddition = `Intro\n${addition}Old heading\n\nOld paragraph\n\nTail\n`;
+            const revisions = [
+                { rev: "1-a", ids: ["a"], content: original, mtime: 1000 },
+                { rev: "2-b", ids: ["b", "a"], content: original, mtime: 2000 },
+                { rev: "3-main", ids: ["main", "b", "a"], content: "Intro\nTail\n", mtime: 3000 },
+                { rev: "2-early", ids: ["early", "a"], content: withAddition, mtime: 1500 },
+                { rev: "3-late", ids: ["late", "b", "a"], content: withAddition, mtime: 2500 },
+            ];
+            for (const revision of revisions) {
+                await db.put(
+                    {
+                        ...createTestDoc(path, revision.content, revision.mtime),
+                        _rev: revision.rev,
+                        _revisions: { start: Number(revision.rev.split("-")[0]), ids: revision.ids },
+                    },
+                    { new_edits: false } as PouchDB.Core.PutOptions
+                );
+            }
+
+            const first = await conflictManager.tryAutoMerge(path, true);
+            if (!("result" in first)) throw new Error("Expected the first branch to merge");
+            expect(first.conflictedRev).toBe("2-early");
+            expect(first.result).toBe(`Intro\n${addition}Tail\n`);
+            await db.put({ ...(await db.get(path)), data: [first.result], mtime: 4000 });
+            await db.remove(path, first.conflictedRev);
+
+            const second = await conflictManager.tryAutoMerge(path, true);
+            if (!("result" in second)) throw new Error("Expected the second branch to merge");
+            expect(second.conflictedRev).toBe("3-late");
+            expect(second.result).toBe(`Intro\n${addition}Tail\n`);
         });
 
         it("should return UserActionRequired when auto-merge is disabled", async () => {

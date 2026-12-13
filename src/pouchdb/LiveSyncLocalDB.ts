@@ -629,8 +629,13 @@ export class LiveSyncLocalDB {
     ): Promise<false | LoadedEntry> {
         return await this.managers.entryManager.getDBEntryFromMeta(meta, dump, waitForReady, failureLogLevel);
     }
-    async getDBEntryBinaryContentFromMeta(meta: MetaEntry, waitForReady = true): Promise<false | BinaryEntryContent> {
-        return await this.managers.entryManager.getDBEntryBinaryContentFromMeta(meta, waitForReady);
+    /** Assemble a binary entry's content. `failureLogLevel` is as for {@link getDBEntryFromMeta}. */
+    async getDBEntryBinaryContentFromMeta(
+        meta: MetaEntry,
+        waitForReady = true,
+        failureLogLevel: LOG_LEVEL = LOG_LEVEL_NOTICE
+    ): Promise<false | BinaryEntryContent> {
+        return await this.managers.entryManager.getDBEntryBinaryContentFromMeta(meta, waitForReady, failureLogLevel);
     }
     iterateDBEntryBinaryContentFromMeta(meta: MetaEntry, waitForReady = true): AsyncGenerator<Uint8Array> {
         return this.managers.entryManager.iterateDBEntryBinaryContentFromMeta(meta, waitForReady);

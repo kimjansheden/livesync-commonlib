@@ -21,7 +21,12 @@ import {
     UNINDEXED_JOURNAL_MIN_BYTES,
     UNINDEXED_READ_BUDGET_BYTES,
 } from "./JournalCleaner.ts";
-import { LOCAL_CHUNK_READ_MAX_BYTES, LOCAL_CHUNK_READ_MAX_COUNT, RELIANCE_MEMORY_MS } from "./JournalSyncCore.ts";
+import {
+    LOCAL_CHUNK_READ_MAX_BYTES,
+    LOCAL_CHUNK_READ_MAX_COUNT,
+    RELIANCE_MEMORY_MS,
+    REMEMBERED_REMOVED_CHUNKS,
+} from "./JournalSyncCore.ts";
 import {
     ASSESSMENT_MARKER_PREFIX,
     JOURNAL_INDEX_PREFIX,
@@ -2101,6 +2106,9 @@ describe("JournalSyncCore removal records", () => {
         expect(fresh.checkpoint.receivedFiles.has(journal)).toBe(true);
         expect(fresh.checkpoint.knownIDs.has("h:part-1")).toBe(false);
         expect(fresh.core.hasDeferredRemoteContent()).toBe(false);
+        // A revision which needs the chunks is known to lack content which no receive brings.
+        expect(fresh.core.isContentRemovedFromRemote(["h:other", "h:part-1"])).toBe(true);
+        expect(fresh.core.isContentRemovedFromRemote(["h:other"])).toBe(false);
     });
 
     it("leaves nothing to wait for on a device which puts large chunks off", async () => {
@@ -2115,6 +2123,40 @@ describe("JournalSyncCore removal records", () => {
 
         expect(phone.checkpoint.receivedFiles.has(journal)).toBe(true);
         expect(phone.core.hasDeferredRemoteContent()).toBe(false);
+    });
+
+    it("remembers a bounded number of removed chunks, the latest ones", async () => {
+        const world = createWorld();
+        const device = world.device("device");
+        const record = (chunkIDs: string[]) => ({
+            key: `_removed-${chunkIDs[0]}.json.gz`,
+            record: { version: 1 as const, at: 1, assessmentStoredAt: 1, chunkIDs, journals: [] },
+        });
+        const many = Array.from({ length: REMEMBERED_REMOVED_CHUNKS }, (_, i) => `h:removed-${i}`);
+
+        await device.core.applyRemovalRecords([record(many)]);
+        await device.core.applyRemovalRecords([record(["h:latest"])]);
+
+        expect(device.core.isContentRemovedFromRemote(["h:removed-0"])).toBe(false);
+        expect(device.core.isContentRemovedFromRemote(["h:removed-1"])).toBe(true);
+        expect(device.core.isContentRemovedFromRemote(["h:latest"])).toBe(true);
+    });
+
+    it("forgets the removed chunks when it is configured for another remote", async () => {
+        const world = createWorld();
+        await removedByAnotherDevice(world);
+        const fresh = world.device("fresh");
+        await synchronise(fresh);
+        expect(fresh.core.isContentRemovedFromRemote(["h:part-1"])).toBe(true);
+
+        const settings = fresh.core._settings;
+        fresh.core.applyNewConfig(
+            { ...settings, bucket: `${settings.bucket}-other` },
+            fresh.core.store,
+            fresh.core.env
+        );
+
+        expect(fresh.core.isContentRemovedFromRemote(["h:part-1"])).toBe(false);
     });
 
     it.each<[string, (world: World, recordKey: string) => Promise<void> | void]>([

@@ -148,7 +148,23 @@ export function stripPrefix(prefixedPath: FilePathWithPrefix): FilePath {
     return body as FilePath;
 }
 
+const OFFICE_LOCK_FILE_PATTERN =
+    /^~\$.*\.(?:doc|docx|docm|dot|dotx|dotm|xls|xlsx|xlsm|xlsb|xlt|xltx|xltm|ppt|pptx|pptm|pot|potx|potm|pps|ppsx|ppsm|vsd|vsdx|one)$/i;
+
+/**
+ * Microsoft Office creates a hidden owner/lock file `~$<document name>` beside an open document.
+ * It exists only while the document is open and is never worth synchronising.
+ * Only the last path segment is considered, and only for Office extensions.
+ */
+export function isOfficeLockFile(path: string): boolean {
+    const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+    return OFFICE_LOCK_FILE_PATTERN.test(name);
+}
+
 export function shouldBeIgnored(filename: string): boolean {
+    if (isOfficeLockFile(filename)) {
+        return true;
+    }
     if (filename == FLAGMD_REDFLAG) {
         return true;
     }

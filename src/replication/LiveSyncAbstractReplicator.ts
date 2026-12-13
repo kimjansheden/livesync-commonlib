@@ -194,6 +194,15 @@ export abstract class LiveSyncAbstractReplicator {
     }
 
     /**
+     * Whether the remote content which a removal took away, as this replicator learnt from the remote, includes
+     * any of these chunks. No receive brings such a chunk again, and a revision which needs it was replaced by a
+     * later one in the remote. Replicators which learn of no removals answer no.
+     */
+    isContentRemovedFromRemote(_chunkIDs: readonly string[]): boolean {
+        return false;
+    }
+
+    /**
      * Whether a replication may go on to receive content which it puts off. The host replaces this to hold that
      * work back while it must not start any, for example while a mobile application is hidden and may be stopped
      * at any time. Everything else a replication does, and a receive of everything on request, is not held back.
