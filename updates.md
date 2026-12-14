@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.19-security.37
+
+### Fixed
+
+- When the browser closes the local database connection underneath the plug-in, a replication which fails with "The database connection is closing" no longer repeats the failure at every cycle. The active replicator is stopped, the existing local database is reopened with its contents through the ordinary initialisation, and pending replication resumes from the persisted checkpoint. While the reopen runs, replication requests return quietly. If the reopen fails, or the connection closes again before a synchronisation succeeds, one notice asks for a restart and a check of free disk space, and replication stays suspended until then. Nothing is reset or deleted.
+
 ## 0.1.19-security.36
 
 ### Changed

@@ -82,16 +82,21 @@ export async function prepareDatabaseForUse(
 }
 ```
 
-The corresponding composition constructs the owned error manager and registers one adapter function:
+The corresponding composition constructs the owned error manager and registers adapter functions. The replication service asks for a reopen when the IndexedDB connection of the local database was closed beneath a replication, and the composition answers it with the same preparation, so its host also requires `replication`:
 
 ```typescript
-export function usePrepareDatabaseForUse(host: PrepareDatabaseHost): void {
+export function usePrepareDatabaseForUse(
+    host: PrepareDatabaseHost & NecessaryServices<"API" | "replication", never>
+): void {
     const log = createInstanceLogFunction("SF:prepareDatabaseForUse", host.services.API);
     const errorManager = new UnresolvedErrorManager(host.services.appLifecycle, host.services.context.events);
 
     host.services.databaseEvents.initialiseDatabase.addHandler(
         (showingNotice = false, reopenDatabase = true, ignoreSuspending = false) =>
             prepareDatabaseForUse(host, log, errorManager, showingNotice, reopenDatabase, ignoreSuspending)
+    );
+    host.services.replication.reopenClosedLocalDatabase.addHandler(() =>
+        host.services.databaseEvents.initialiseDatabase(false, true, false)
     );
 }
 ```

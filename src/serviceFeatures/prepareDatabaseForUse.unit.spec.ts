@@ -17,6 +17,7 @@ describe("usePrepareDatabaseForUse", () => {
 
     it("should bind handlers to lifecycle events", () => {
         const addHandlerMock1 = vi.fn();
+        const addHandlerMock2 = vi.fn();
 
         const host = {
             services: {
@@ -37,12 +38,18 @@ describe("usePrepareDatabaseForUse", () => {
                         addHandler: vi.fn(),
                     },
                 },
+                replication: {
+                    reopenClosedLocalDatabase: {
+                        addHandler: addHandlerMock2,
+                    },
+                },
             },
             serviceModules: {},
         } as any;
 
         usePrepareDatabaseForUse(host);
         expect(addHandlerMock1).toHaveBeenCalledWith(expect.any(Function));
+        expect(addHandlerMock2).toHaveBeenCalledWith(expect.any(Function));
     });
 });
 

@@ -16,7 +16,8 @@ import { extractObject } from "@lib/common/utils.ts";
 import * as negotiation from "@lib/pouchdb/negotiation.ts";
 import { clearHandlers } from "@lib/replication/SyncParamsHandler.ts";
 import type { RunningBuild } from "@lib/services/base/IService.ts";
-import { createServiceContext } from "@lib/services/base/ServiceBase";
+import { createServiceContext, ServiceContext } from "@lib/services/base/ServiceBase";
+import { ReplicationService, type ReplicationServiceDependencies } from "@lib/services/base/ReplicationService.ts";
 import { LiveSyncCouchDBReplicator } from "./LiveSyncReplicator.ts";
 
 describe("LiveSyncCouchDBReplicator synchronisation ownership", () => {
@@ -1048,5 +1049,96 @@ describe("LiveSyncCouchDBReplicator remote chunk fetching", () => {
         await expect(replicator.fetchRemoteChunks([], false)).rejects.toThrow("chunk fetch failed");
 
         expect(connectionClose).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("LiveSyncCouchDBReplicator with a local database whose connection was closed", () => {
+    const closingError = () =>
+        new DOMException(
+            "Failed to execute 'transaction' on 'IDBDatabase': The database connection is closing.",
+            "InvalidStateError"
+        );
+
+    function createReplicator(get: ReturnType<typeof vi.fn>) {
+        const env = {
+            services: {
+                API: { isMobile: () => false },
+                context: createServiceContext(),
+                database: { localDatabase: { localDatabase: { get, put: vi.fn() } } },
+                setting: { currentSettings: () => ({}) },
+            },
+        } as unknown as ConstructorParameters<typeof LiveSyncCouchDBReplicator>[0];
+        const replicator = new LiveSyncCouchDBReplicator(env);
+        const oneShot = vi.spyOn(replicator, "openOneShotReplication").mockResolvedValue(true);
+        return { replicator, oneShot };
+    }
+
+    it("lets the closed-connection error of its preflight reach the replication service, which reopens the database", async () => {
+        const get = vi.fn().mockRejectedValue(closingError());
+        const { replicator, oneShot } = createReplicator(get);
+        let ready = true;
+        const replication = new (class extends ReplicationService<ServiceContext> {})(new ServiceContext(), {
+            APIService: { isOnline: true, isMobile: () => false, addLog: vi.fn() },
+            appLifecycleService: {
+                isReady: () => ready,
+                hasUnloaded: () => false,
+                getUnresolvedMessages: Object.assign(vi.fn().mockResolvedValue([]), { addHandler: vi.fn() }),
+                onLoaded: { addHandler: vi.fn() },
+                onResumed: { addHandler: vi.fn() },
+            },
+            settingService: { currentSettings: () => ({ versionUpFlash: "", syncMinimumInterval: 0 }) },
+            databaseService: {},
+            replicatorService: {
+                getActiveReplicator: () => replicator,
+                runFiniteReplicationActivity: async (task: () => unknown) => await task(),
+            },
+            fileProcessingService: { commitPendingFileEvents: vi.fn(async () => true) },
+            replicationQueueStore: (() => {
+                let value: unknown;
+                return {
+                    get: async () => structuredClone(value),
+                    atomicUpdate: async (
+                        _key: string,
+                        change: (current: unknown) => { value: unknown; result: unknown }
+                    ) => {
+                        const next = change(structuredClone(value));
+                        value = structuredClone(next.value);
+                        return next.result;
+                    },
+                };
+            })(),
+        } as unknown as ReplicationServiceDependencies);
+        const failed = vi.fn(async () => true);
+        replication.onReplicationFailed.addHandler(failed);
+        const reopen = vi.fn(async () => {
+            ready = false;
+            get.mockResolvedValue({ nodeid: "synthetic" });
+            ready = true;
+            return true;
+        });
+        replication.reopenClosedLocalDatabase.addHandler(reopen);
+
+        await expect(replication.replicate()).resolves.toBe(false);
+
+        expect(failed).not.toHaveBeenCalled();
+        expect(reopen).toHaveBeenCalledOnce();
+        await vi.waitFor(() => expect(oneShot).toHaveBeenCalledOnce());
+    });
+
+    it("keeps other failures of its preflight on the ordinary path", async () => {
+        const logged: unknown[] = [];
+        setGlobalLogFunction((message) => logged.push(message));
+        try {
+            const { replicator, oneShot } = createReplicator(
+                vi.fn().mockRejectedValue(new Error("synthetic local read failure"))
+            );
+
+            await expect(replicator.openReplication({} as RemoteDBSettings, false, false, false)).resolves.toBe(false);
+
+            expect(oneShot).not.toHaveBeenCalled();
+            expect(logged).toContainEqual(expect.objectContaining({ message: "synthetic local read failure" }));
+        } finally {
+            setGlobalLogFunction(defaultLogger);
+        }
     });
 });
