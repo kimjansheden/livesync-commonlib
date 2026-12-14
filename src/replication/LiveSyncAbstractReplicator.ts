@@ -12,6 +12,7 @@ import {
 
 import { LOG_LEVEL_INFO, LOG_LEVEL_NOTICE, LOG_LEVEL_VERBOSE, Logger } from "@lib/common/logger.ts";
 import { resolveWithIgnoreKnownError } from "@lib/common/utils.ts";
+import { isClosedLocalDatabaseError } from "@lib/services/lib/ClosedLocalDatabaseRecovery.ts";
 import { arrayBufferToBase64Single } from "@lib/string_and_binary/convert.ts";
 import type { RequiredServices } from "@lib/interfaces/ServiceModule";
 import type { TranslationParameters } from "@lib/services/base/MessageTranslator";
@@ -143,6 +144,8 @@ export abstract class LiveSyncAbstractReplicator {
             this.nodeid = nodeinfo.nodeid;
             return true;
         } catch (ex) {
+            // The replication service reopens a local database whose connection was closed, so that error goes on.
+            if (isClosedLocalDatabaseError(ex)) throw ex;
             Logger(ex);
         }
         return false;
