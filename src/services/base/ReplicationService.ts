@@ -29,6 +29,7 @@ import {
     type ReplicationQueueState,
 } from "@lib/services/lib/DurableReplicationCoordinator";
 import { delay, fireAndForget } from "octagonal-wheels/promises";
+import { ClosedLocalDatabaseRecovery } from "@lib/services/lib/ClosedLocalDatabaseRecovery";
 
 export interface ReplicationServiceDependencies {
     APIService: IAPIService;
@@ -64,6 +65,7 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
     fileProcessing: IFileProcessingService;
     databaseService: IDatabaseService;
     private readonly replicationCoordinator: DurableReplicationCoordinator;
+    private readonly closedDatabaseRecovery: ClosedLocalDatabaseRecovery;
     constructor(context: T, dependencies: ReplicationServiceDependencies) {
         super(context);
         this.appLifecycleService = dependencies.appLifecycleService;
@@ -82,7 +84,7 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
         // timer when it fails; a failed attempt stays pending for the next trigger.
         const resumePendingReplication = () => {
             if (this.appLifecycleService.hasUnloaded()) return Promise.resolve(true);
-            fireAndForget(() => this.replicationCoordinator.resumePending(() => this.runReplicationCycle(false)));
+            fireAndForget(() => this.resumePendingReplication());
             return Promise.resolve(true);
         };
         this.appLifecycleService.onLoaded.addHandler(resumePendingReplication);
@@ -91,6 +93,27 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
         this._unresolvedErrorManager = new UnresolvedErrorManager(
             dependencies.appLifecycleService,
             this.context.events
+        );
+        this.closedDatabaseRecovery = new ClosedLocalDatabaseRecovery({
+            hasUnloaded: () => this.appLifecycleService.hasUnloaded(),
+            stopReplication: () => this.replicatorService.getActiveReplicator()?.closeReplication(),
+            reopen: async () => (await this.reopenClosedLocalDatabase()) === true,
+            resume: () => this.resumePendingReplication(),
+            notify: (message) => this.showError(message, LOG_LEVEL_NOTICE),
+            log: this._log,
+        });
+    }
+
+    /**
+     * Close and reopen a local database whose connection was closed beneath a replication. The host registers the
+     * handler which does so through its database lifecycle; a handler resolves `true` when the database is ready again.
+     * Without a handler the database is not reopened, and replication stays suspended until the host restarts.
+     */
+    readonly reopenClosedLocalDatabase = handlers<IReplicationService>().firstResult("reopenClosedLocalDatabase");
+
+    private resumePendingReplication(): Promise<boolean | void> {
+        return this.closedDatabaseRecovery.guard(() =>
+            this.replicationCoordinator.resumePending(() => this.runReplicationCycle(false))
         );
     }
     /**
@@ -237,6 +260,8 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
      * @param showMessage Whether to show messages to the user.
      */
     private async runReplicationCycle(showMessage?: boolean): Promise<boolean | void> {
+        // A cycle which waited for its turn does not start while the local database is reopened or stays closed.
+        if (this.closedDatabaseRecovery.holdsReplication) return false;
         try {
             return await this.countingCycle(async () => {
                 const checkBeforeReplicate = await this.isReplicationReady(showMessage);
@@ -265,7 +290,9 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
     async replicate(showMessage?: boolean): Promise<boolean | void> {
         // An unloaded host neither records a request nor takes the replication lease.
         if (this.appLifecycleService.hasUnloaded()) return false;
-        return await this.replicationCoordinator.enqueue(() => this.runReplicationCycle(showMessage));
+        return await this.closedDatabaseRecovery.guard(() =>
+            this.replicationCoordinator.enqueue(() => this.runReplicationCycle(showMessage))
+        );
     }
 
     private async runEventReplicationCycle(showMessage?: boolean): Promise<boolean | void> {
@@ -295,7 +322,9 @@ export abstract class ReplicationService<T extends ServiceContext = ServiceConte
      */
     replicateByEvent(showMessage?: boolean): Promise<boolean | void> {
         if (this.appLifecycleService.hasUnloaded()) return Promise.resolve(false);
-        return this.replicationCoordinator.enqueue(() => this.runEventReplicationCycle(showMessage));
+        return this.closedDatabaseRecovery.guard(() =>
+            this.replicationCoordinator.enqueue(() => this.runEventReplicationCycle(showMessage))
+        );
     }
 
     /**

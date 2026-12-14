@@ -92,7 +92,8 @@ export function usePrepareDatabaseForUse(
         | "database"
         | "databaseEvents"
         | "fileProcessing"
-        | "replicator",
+        | "replicator"
+        | "replication",
         never
     >
 ) {
@@ -119,4 +120,9 @@ export function usePrepareDatabaseForUse(
 
     // Bind handlers to lifecycle events
     host.services.databaseEvents.initialiseDatabase.addHandler(initialiseDatabaseHandler);
+    // A database whose connection was closed beneath a replication is closed and opened again by the same
+    // preparation, with its contents kept, and the vault scan stores what could not be written meanwhile.
+    host.services.replication.reopenClosedLocalDatabase.addHandler(() =>
+        host.services.databaseEvents.initialiseDatabase(false, true, false)
+    );
 }

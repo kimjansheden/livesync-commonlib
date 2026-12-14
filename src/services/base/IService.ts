@@ -251,6 +251,8 @@ export interface IReplicationService {
     replicate(showMessage?: boolean): Promise<boolean | void>;
     replicateByEvent(showMessage?: boolean): Promise<boolean | void>;
     onReplicationFailed(showMessage?: boolean): Promise<boolean>;
+    /** Close and reopen a local database whose connection was closed beneath a replication. */
+    reopenClosedLocalDatabase(): Promise<boolean>;
     parseSynchroniseResult(docs: Array<PouchDB.Core.ExistingDocument<EntryDoc>>): Promise<boolean>;
     databaseQueueCount: ReactiveSource<number>;
     storageApplyingCount: ReactiveSource<number>;
