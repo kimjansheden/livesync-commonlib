@@ -40,6 +40,43 @@ afterEach(() => {
 });
 
 describe("DatabaseService active database ownership", () => {
+    it("hands a prepared connection to the ordinary database initialiser only once", async () => {
+        const service = createDatabaseService();
+        const close = vi.fn(async () => undefined);
+        const connection = { close } as never;
+        const create = vi.spyOn(service, "createPouchDBInstance").mockReturnValue(connection);
+        const prepared = service.prepareLocalConnection();
+        const initialise = vi
+            .spyOn(LiveSyncLocalDBClass.prototype, "initializeDatabase")
+            .mockImplementation(async (take) => {
+                expect(take?.()).toBe(connection);
+                expect(take?.()).toBeUndefined();
+                return true;
+            });
+
+        expect(service.localDatabaseDirect).toBeNull();
+        expect(create).toHaveBeenCalledOnce();
+        await expect(service.openDatabase(openParameters, prepared)).resolves.toBe(true);
+        expect(initialise).toHaveBeenCalledOnce();
+        await prepared?.dispose();
+        expect(close).not.toHaveBeenCalled();
+    });
+
+    it("closes the unclaimed connection when the selected adapter or vault differs", async () => {
+        const service = createDatabaseService();
+        const close = vi.fn(async () => undefined);
+        vi.spyOn(service, "createPouchDBInstance").mockReturnValue({ close } as never);
+        const prepared = service.prepareLocalConnection()!;
+
+        expect(prepared.take("another-vault", false)).toBeUndefined();
+        expect(prepared.take("vault-current", true)).toBeUndefined();
+        await prepared.dispose();
+        await prepared.dispose();
+        expect(prepared.take("vault-current", false)).toBeUndefined();
+        expect(service.localDatabaseDirect).toBeNull();
+        expect(close).toHaveBeenCalledOnce();
+    });
+
     it("does not retain an active database whose physical readiness was rejected", async () => {
         const service = createDatabaseService();
         const initialise = vi.spyOn(LiveSyncLocalDBClass.prototype, "initializeDatabase").mockResolvedValueOnce(false);

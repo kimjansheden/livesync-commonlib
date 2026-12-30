@@ -182,13 +182,13 @@ export async function countCompromisedChunksSinceReceipt(
         if (valid && saved.verifiedSequence === initialSequence) return 0;
 
         let since = valid ? saved.verifiedSequence : initialSequence;
+        let target: unknown = initialSequence;
         if (!valid) {
             // Doctor/settings flags do not prove a clean scan: the historical dialogue could be dismissed.
             const full = await fullLocalCheck();
             if (full !== 0) return full;
+            target = (await db.info()).update_seq;
         }
-        const snapshot = await db.info();
-        const target = snapshot.update_seq;
         if (!comparableLocalSequence(target) || target < since) return await fullLocalCheck();
         try {
             while (since < target) {

@@ -23,6 +23,8 @@ Changing `additionalSuffixOfDatabaseName` changes the settings-selected identity
 
 `DatabaseService` owns the active database identity. It is the only service which selects, replaces, or resets the active `LiveSyncLocalDB` instance. It does not retain a candidate whose physical initialisation was rejected. A failed reset also discards the unusable active wrapper so later callers cannot mistake it for an operable database.
 
+A host can call `prepareLocalConnection()` once its persisted settings have loaded and pass the result to `openDatabase()` after its setting hooks pass. This opens the physical connection alongside those hooks. The ordinary readiness transition still initialises managers before watchers and replication can use the database. The host disposes of the preparation in a `finally` block. Disposal closes only a connection which `openDatabase()` has not claimed, including when the Vault or adapter settings changed.
+
 `LiveSyncLocalDB` owns the physical PouchDB handle and its managers. It performs physical initialisation, close, and destruction after the surrounding services have coordinated through `DatabaseEventService`.
 
 `DatabaseEventService` coordinates dependent services around one physical lifecycle transition. Its hooks do not select a database identity.

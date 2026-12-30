@@ -1,4 +1,10 @@
-import type { IDatabaseService, IPathService, IVaultService, openDatabaseParameters } from "./IService";
+import type {
+    IDatabaseService,
+    IPathService,
+    IVaultService,
+    openDatabaseParameters,
+    PreparedLocalConnection,
+} from "./IService";
 import { ServiceBase, type ServiceContext } from "./ServiceBase";
 import { LiveSyncLocalDB } from "@lib/pouchdb/LiveSyncLocalDB";
 import { handlers } from "@lib/services/lib/HandlerUtils";
@@ -87,7 +93,28 @@ export abstract class DatabaseService<T extends ServiceContext = ServiceContext>
         return new this.services.pouchDB(optionPass.name, optionPass.options);
     }
 
-    async openDatabase(params: openDatabaseParameters): Promise<boolean> {
+    prepareLocalConnection(): PreparedLocalConnection | undefined {
+        if (this._localDatabase) return;
+        const name = this.services.vault.getVaultName();
+        const indexed = this.services.setting.currentSettings().useIndexedDBAdapter;
+        let connection: ReturnType<typeof LiveSyncLocalDB.createLocalConnection> | undefined =
+            LiveSyncLocalDB.createLocalConnection(this, name);
+        return {
+            take: (vaultName, useIndexed) => {
+                if (vaultName !== name || useIndexed !== indexed) return;
+                const result = connection;
+                connection = undefined;
+                return result;
+            },
+            dispose: async () => {
+                const unused = connection;
+                connection = undefined;
+                await unused?.close();
+            },
+        };
+    }
+
+    async openDatabase(params: openDatabaseParameters, prepared?: PreparedLocalConnection): Promise<boolean> {
         if (this._localDatabase != null) {
             await this._localDatabase.close();
         }
@@ -105,7 +132,9 @@ export abstract class DatabaseService<T extends ServiceContext = ServiceContext>
         this._localDatabase = selectedDatabase;
         try {
             await this.onOpenDatabase(vaultName);
-            const initialised = await selectedDatabase.initializeDatabase();
+            const initialised = await selectedDatabase.initializeDatabase(() =>
+                prepared?.take(vaultName, this.services.setting.currentSettings().useIndexedDBAdapter)
+            );
             if (!initialised && this._localDatabase === selectedDatabase) {
                 this._localDatabase = null;
             }

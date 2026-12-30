@@ -77,6 +77,7 @@ describe("durable Object Storage local compromised-chunk gate", () => {
         const h = setup();
         await h.check();
         h.db.find.mockClear();
+        h.db.info.mockClear();
         h.add("h:modern-chunk", "leaf");
         h.add("f:new-note", "plain");
         expect(await h.check()).toBe(0);
@@ -85,6 +86,7 @@ describe("durable Object Storage local compromised-chunk gate", () => {
         );
         expect(h.db.allDocs).toHaveBeenCalledWith({ keys: ["f:new-note"], include_docs: true });
         expect(h.db.find).not.toHaveBeenCalled();
+        expect(h.db.info).toHaveBeenCalledTimes(2);
         expect(h.receipts.get(COMPROMISED_CHUNK_SCAN_RECEIPT_KEY)).toMatchObject({ verifiedSequence: 12 });
     });
 

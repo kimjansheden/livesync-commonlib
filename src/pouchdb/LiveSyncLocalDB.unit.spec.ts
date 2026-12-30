@@ -320,6 +320,7 @@ describe("LiveSyncLocalDB initialisation readiness", () => {
                 }
             }),
             info: vi.fn(async () => ({ db_name: "readiness" })),
+            id: vi.fn(async () => "synthetic-readiness-db"),
             on: vi.fn((event: string, handler: () => void) => {
                 if (event === "close") closeHandler = handler;
             }),
@@ -425,10 +426,18 @@ describe("LiveSyncLocalDB initialisation readiness", () => {
         expect(onUnloadDatabase).toHaveBeenCalledWith(subject);
     });
 
-    it("rolls back physical dependencies before propagating a database inspection error", async () => {
-        const error = new Error("database information could not be read");
+    it("confirms the adapter has opened without querying the latest sequence for diagnostics", async () => {
+        const { database, subject } = createSubject(async () => true);
+        await expect(subject.initializeDatabase()).resolves.toBe(true);
+        expect(database.id).toHaveBeenCalledOnce();
+        expect(database.info).not.toHaveBeenCalled();
+        await subject.close();
+    });
+
+    it("rolls back physical dependencies before propagating an adapter opening error", async () => {
+        const error = new Error("database adapter could not open");
         const { database, onUnloadDatabase, subject } = createSubject(async () => true);
-        database.info.mockRejectedValueOnce(error);
+        database.id.mockRejectedValueOnce(error);
 
         await expect(subject.initializeDatabase()).rejects.toBe(error);
 
