@@ -25,6 +25,7 @@ export abstract class KeyValueDBService<T extends ServiceContext = ServiceContex
     implements IKeyValueDBService
 {
     private _kvDB: KeyValueDatabase | undefined;
+    private openKey: string | undefined;
     private _simpleStore: SimpleStore<unknown> | undefined;
     get simpleStore() {
         if (!this._simpleStore) {
@@ -52,15 +53,18 @@ export abstract class KeyValueDBService<T extends ServiceContext = ServiceContex
             const kvDBKey = "queued-files";
             await this._kvDB?.del(kvDBKey);
             // localStorage.removeItem(lsKey);
+            this.openKey = undefined;
             await this._kvDB?.destroy();
             await yieldMicrotask();
-            const database = await this.openKeyValueDatabase(this.vault.getVaultName() + "-livesync-kv");
+            const key = this.vault.getVaultName() + "-livesync-kv";
+            const database = await this.openKeyValueDatabase(key);
             // The host may have unloaded while the store was being reopened.
             if (this.closedForGood) {
                 await database.close();
                 return false;
             }
             this._kvDB = database;
+            this.openKey = key;
             await delay(100);
         } catch (e) {
             this._kvDB = undefined!;
@@ -72,6 +76,7 @@ export abstract class KeyValueDBService<T extends ServiceContext = ServiceContex
     }
 
     private async tryCloseKvDB() {
+        this.openKey = undefined;
         try {
             await this._kvDB?.close();
             return true;
@@ -83,20 +88,21 @@ export abstract class KeyValueDBService<T extends ServiceContext = ServiceContex
     }
     private async openKeyValueDB(): Promise<boolean> {
         if (this.closedForGood) return false;
-        await delay(10);
+        const key = this.vault.getVaultName() + "-livesync-kv";
+        // The settings lifecycle already opened this store for the normal database start.
+        if (this._kvDB && this.openKey === key) return true;
         try {
-            await this.tryCloseKvDB();
-            await delay(10);
-            await yieldMicrotask();
-            const database = await this.openKeyValueDatabase(this.vault.getVaultName() + "-livesync-kv");
+            if (this._kvDB && this.openKey !== undefined) {
+                await this.tryCloseKvDB();
+            }
+            const database = await this.openKeyValueDatabase(key);
             // The host may have unloaded while the store was being opened.
             if (this.closedForGood) {
                 await database.close();
                 return false;
             }
             this._kvDB = database;
-            await yieldMicrotask();
-            await delay(100);
+            this.openKey = key;
         } catch (e) {
             this._kvDB = undefined!;
             this._log("Failed to open KeyValueDB", LOG_LEVEL_NOTICE);
@@ -135,6 +141,7 @@ export abstract class KeyValueDBService<T extends ServiceContext = ServiceContex
         this.closedForGood = true;
         const database = this._kvDB;
         this._kvDB = undefined;
+        this.openKey = undefined;
         try {
             await database?.close();
         } catch (e) {

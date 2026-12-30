@@ -160,7 +160,8 @@ class IncomparableChunkSequence extends Error {}
 /** Object Storage's local safety gate. Opaque remote sequences retain the original full check. */
 export async function countCompromisedChunksSinceReceipt(
     db: LocalChunkDatabase,
-    store: CleanChunkReceiptStore
+    store: CleanChunkReceiptStore,
+    preparedReceipt?: Promise<unknown>
 ): Promise<number | false> {
     try {
         const fullLocalCheck = async (): Promise<number | false> => {
@@ -177,7 +178,7 @@ export async function countCompromisedChunksSinceReceipt(
         const initial = await db.info();
         const initialSequence = initial.update_seq;
         if (!comparableLocalSequence(initialSequence)) return await fullLocalCheck();
-        const saved = await store.get(COMPROMISED_CHUNK_SCAN_RECEIPT_KEY);
+        const saved = await (preparedReceipt ?? store.get(COMPROMISED_CHUNK_SCAN_RECEIPT_KEY));
         const valid = cleanChunkReceipt(saved, databaseId, initialSequence);
         if (valid && saved.verifiedSequence === initialSequence) return 0;
 

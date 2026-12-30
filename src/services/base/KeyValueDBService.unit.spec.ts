@@ -152,6 +152,15 @@ describe("KeyValueDBService of a host which unloads", () => {
         return { service, store, database, openKeyValueDatabase, handlers, context };
     }
 
+    it("retains the already open store during the first main database initialisation", async () => {
+        const { database, openKeyValueDatabase, handlers } = await createLoadedService();
+
+        await expect(handlers.onDatabaseInitialisation()).resolves.toBe(true);
+
+        expect(openKeyValueDatabase).toHaveBeenCalledOnce();
+        expect(database.close).not.toHaveBeenCalled();
+    });
+
     it("closes the store with the local database and opens it again while the host is loaded", async () => {
         const { store, database, openKeyValueDatabase, handlers } = await createLoadedService();
 

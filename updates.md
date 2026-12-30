@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.19-security.39
+
+### Changed
+
+- The settings store already opened during startup is kept until the database is actually closed or the host selects a different vault. The normal open awaits the driver directly.
+- An Object Storage host can prepare a read of the last integrity receipt while the local database opens. Validation still checks the database identity and its current sequence before reusing it.
+
 ## 0.1.19-security.38
 
 ### Changed
