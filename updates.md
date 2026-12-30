@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.19-security.38
+
+### Changed
+
+- Local database initialisation waits for the adapter to open without reading the latest journal sequence for diagnostics. The incremental Object Storage integrity check reuses its first sequence read as the upper bound and still verifies the sequence and database identity after checking the changes.
+- A host can start opening the local database while it applies its saved settings and then hand the same connection to the ordinary readiness transition.
+
 ## 0.1.19-security.37
 
 ### Fixed

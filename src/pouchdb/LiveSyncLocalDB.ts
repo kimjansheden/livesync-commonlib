@@ -73,6 +73,14 @@ export type GeneratedChunk = {
 };
 
 export class LiveSyncLocalDB {
+    static createLocalConnection(database: IServiceHub["database"], vaultName: string): PouchDB.Database<EntryDoc> {
+        return database.createPouchDBInstance<EntryDoc>(vaultName + SuffixDatabaseName, {
+            auto_compaction: false,
+            revs_limit: 100,
+            deterministic_revs: true,
+        });
+    }
+
     auth: Credential;
     dbname: string;
     settings!: RemoteDBSettings;
@@ -210,7 +218,7 @@ export class LiveSyncLocalDB {
         this.managers.chunkManager?.emitEvent(EVENT_CHUNK_FETCHED, chunk);
     }
 
-    async initializeDatabase(): Promise<boolean> {
+    async initializeDatabase(takePrepared?: () => PouchDB.Database<EntryDoc> | undefined): Promise<boolean> {
         await this._prepareHashFunctions();
         if (this.localDatabase != null) {
             this.localDatabase.removeAllListeners();
@@ -218,14 +226,8 @@ export class LiveSyncLocalDB {
         }
         this.localDatabase = null!;
 
-        this.localDatabase = this.env.services.database.createPouchDBInstance<EntryDoc>(
-            this.dbname + SuffixDatabaseName,
-            {
-                auto_compaction: false,
-                revs_limit: 100,
-                deterministic_revs: true,
-            }
-        );
+        this.localDatabase =
+            takePrepared?.() ?? LiveSyncLocalDB.createLocalConnection(this.env.services.database, this.dbname);
         this.databaseUnloadNotification = undefined;
 
         const manager = new LiveSyncManagers({
@@ -247,8 +249,10 @@ export class LiveSyncLocalDB {
                 return false;
             }
             this._log("Opening Database...");
-            this._log("Database info", LOG_LEVEL_VERBOSE);
-            this._log(JSON.stringify(await openedDatabase.info(), null, 2), LOG_LEVEL_VERBOSE);
+            // Confirm that the adapter finished opening without reading the journal's latest sequence for a debug log.
+            const connection = openedDatabase as typeof openedDatabase & { id?: () => Promise<string> };
+            if (typeof connection.id === "function") await connection.id();
+            else await connection.info();
             await manager.initialise();
             openedDatabase.on("close", () => {
                 this._log("Database closed.");

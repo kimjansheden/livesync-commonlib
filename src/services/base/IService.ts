@@ -126,6 +126,10 @@ export interface openDatabaseParameters {
     replicator: ReplicatorService;
     databaseEvents: DatabaseEventService;
 }
+export interface PreparedLocalConnection {
+    take(vaultName: string, useIndexedDBAdapter: boolean): PouchDB.Database<EntryDoc> | undefined;
+    dispose(): Promise<void>;
+}
 export interface IDatabaseService {
     localDatabase: LiveSyncLocalDB;
     createPouchDBInstance<T extends object>(
@@ -133,7 +137,9 @@ export interface IDatabaseService {
         options?: PouchDB.Configuration.DatabaseConfiguration
     ): PouchDB.Database<T>;
 
-    openDatabase(params: openDatabaseParameters): Promise<boolean>;
+    /** Starts only physical opening. The host must dispose of any unclaimed connection. */
+    prepareLocalConnection?(): PreparedLocalConnection | undefined;
+    openDatabase(params: openDatabaseParameters, prepared?: PreparedLocalConnection): Promise<boolean>;
 
     resetDatabase(): Promise<boolean>;
 
